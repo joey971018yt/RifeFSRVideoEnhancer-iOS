@@ -3,6 +3,27 @@ import CoreGraphics
 import Foundation
 import UIKit
 
+enum UpscaleAlgorithm: String, CaseIterable, Identifiable {
+    case amdFsr1 = "amd_fsr1"
+    case appleMetalFX = "apple_metalfx"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .amdFsr1: return "AMD FSR 1.0"
+        case .appleMetalFX: return "Apple MetalFX"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .amdFsr1: return "EASU 邊緣放大 + RCAS 去噪銳化"
+        case .appleMetalFX: return "iOS 原生硬體空間超分"
+        }
+    }
+}
+
 enum FsrScaleOption: Double, CaseIterable, Identifiable {
     case x1_5 = 1.5
     case x2_0 = 2.0
@@ -93,6 +114,7 @@ struct EnhancementOptions {
     var enableRife: Bool = true
     var rifeMultiplier: Int = 2
     var enableFsr: Bool = true
+    var upscaleAlgorithm: UpscaleAlgorithm = .amdFsr1
     var fsrScale: FsrScaleOption = .x2_0
 
     var isAnyEnabled: Bool {
@@ -147,12 +169,12 @@ struct EnhancementOptions {
         switch (enableRife, enableFsr) {
         case (true, true):
             let mult = effectiveRifeMultiplier(for: metadata?.nominalFPS)
-            return "先 RIFE \(mult)x 補幀（原解析度） → 後 AMD FSR 1.0 \(fsrScale.title) 超分"
+            return "先 RIFE \(mult)x 補幀（原解析度） → 後 \(upscaleAlgorithm.title) \(fsrScale.title) 超分"
         case (true, false):
             let mult = effectiveRifeMultiplier(for: metadata?.nominalFPS)
             return "僅執行 RIFE \(mult)x AI 補幀"
         case (false, true):
-            return "僅執行 AMD FSR 1.0 \(fsrScale.title) 超分"
+            return "僅執行 \(upscaleAlgorithm.title) \(fsrScale.title) 超分"
         case (false, false):
             return "請至少開啟「補幀」或「超分」其中一項"
         }
@@ -209,6 +231,7 @@ enum EnhancementError: LocalizedError {
     case noEnhancementSelected
     case sourceAlreadyAtMaxFPS(Double)
     case metalUnavailable
+    case metalFXUnsupported
     case metalShaderMissing(String)
     case coreMLModelMissing
     case readerSetupFailed(String)
@@ -223,11 +246,13 @@ enum EnhancementError: LocalizedError {
         case .noVideoTrack:
             return "找不到影片視訊軌道，請選擇有效的影片檔。"
         case .noEnhancementSelected:
-            return "請至少開啟「RIFE 補幀」或「AMD FSR 1.0 超分」。"
+            return "請至少開啟「RIFE 補幀」或「超分放大」。"
         case .sourceAlreadyAtMaxFPS(let fps):
             return String(format: "原影片幀率已達 %.1f FPS，2x 補幀將超過 120 FPS 上限。可單獨開啟超分處理。", fps)
         case .metalUnavailable:
             return "此裝置無法初始化 Metal GPU 加速器。"
+        case .metalFXUnsupported:
+            return "此裝置的 GPU 不支援 Apple MetalFX 原生超分，請切換為 AMD FSR 1.0。"
         case .metalShaderMissing(let name):
             return "找不到 Metal Compute Shader：\(name)"
         case .coreMLModelMissing:

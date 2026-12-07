@@ -47,6 +47,8 @@ final class EnhancerViewModel: ObservableObject {
     private var cancelToken: PipelineCancelToken?
     private var importedTempURL: URL?
 
+    let isMetalFXSupported: Bool = MetalEnhancerContext.isMetalFXSupportedOnDevice
+
     var availableRifeMultipliers: [Int] {
         EnhancementOptions.validMultipliers(for: sourceMetadata?.nominalFPS)
     }
@@ -59,6 +61,9 @@ final class EnhancerViewModel: ObservableObject {
             return false
         }
         if options.enableRife && EnhancementOptions.validMultipliers(for: meta.nominalFPS).isEmpty {
+            return false
+        }
+        if options.enableFsr && options.upscaleAlgorithm == .appleMetalFX && !isMetalFXSupported {
             return false
         }
         return true

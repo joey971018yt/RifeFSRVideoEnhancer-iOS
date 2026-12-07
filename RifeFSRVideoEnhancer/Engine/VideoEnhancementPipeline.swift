@@ -3,6 +3,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Metal
+import MetalFX
 
 final class PipelineCancelToken: @unchecked Sendable {
     private let lock = NSLock()
@@ -32,6 +33,10 @@ final class VideoEnhancementPipeline {
     ) async throws -> EnhancementResult {
         guard options.isAnyEnabled else {
             throw EnhancementError.noEnhancementSelected
+        }
+
+        if options.enableFsr && options.upscaleAlgorithm == .appleMetalFX && !MetalEnhancerContext.isMetalFXSupportedOnDevice {
+            throw EnhancementError.metalFXUnsupported
         }
 
         if options.enableRife && EnhancementOptions.validMultipliers(for: metadata.nominalFPS).isEmpty {
@@ -265,9 +270,74 @@ final class VideoEnhancementPipeline {
             }
         }
 
-        // 4. Pre-allocate Reusable Intermediate GPU Textures & 512x512 RIFE IOSurface Buffers
-        let easuScratchTex: MTLTexture? = runFsr ? try metalCtx.makePrivateFloat16Texture(width: outW, height: outH) : nil
-        let warpedNativeTex: MTLTexture? = (runRife && runFsr) ? try metalCtx.makePrivateFloat16Texture(width: inW, height: inH) : nil
+        // 4. Pre-allocate Reusable Intermediate GPU Textures, MetalFX Scalers & 512x512 RIFE IOSurface Buffers
+        let useMetalFX = runFsr && (options.upscaleAlgorithm == .appleMetalFX)
+        let useAmdFsr = runFsr && (options.upscaleAlgorithm == .amdFsr1)
+
+        var primaryMetalFXScaler: MTLFXSpatialScaler?
+        var rifeMetalFXScaler: MTLFXSpatialScaler?
+        var warpedNativeIsFP16 = false
+        let warpedNativeTex: MTLTexture?
+
+        if useMetalFX {
+            guard let bgraScaler = metalCtx.makeMetalFXSpatialScaler(
+                inputWidth: inW,
+                inputHeight: inH,
+                inputFormat: .bgra8Unorm,
+                outputWidth: outW,
+                outputHeight: outH,
+                outputFormat: .bgra8Unorm
+            ) else {
+                cancelToken.cancel()
+                audioQueue.sync {
+                    if let aWriterIn = audioWriterInput {
+                        completeAudioIfNeeded(aWriterIn, markInput: false)
+                    }
+                    assetReader.cancelReading()
+                    assetWriter.cancelWriting()
+                }
+                try? FileManager.default.removeItem(at: outputURL)
+                throw EnhancementError.metalFXUnsupported
+            }
+            primaryMetalFXScaler = bgraScaler
+
+            if runRife {
+                if let fp16Scaler = metalCtx.makeMetalFXSpatialScaler(
+                    inputWidth: inW,
+                    inputHeight: inH,
+                    inputFormat: .rgba16Float,
+                    outputWidth: outW,
+                    outputHeight: outH,
+                    outputFormat: .bgra8Unorm
+                ) {
+                    rifeMetalFXScaler = fp16Scaler
+                    warpedNativeIsFP16 = true
+                    warpedNativeTex = try metalCtx.makePrivateTexture(width: inW, height: inH, pixelFormat: .rgba16Float)
+                } else {
+                    rifeMetalFXScaler = bgraScaler
+                    warpedNativeIsFP16 = false
+                    warpedNativeTex = try metalCtx.makePrivateTexture(width: inW, height: inH, pixelFormat: .bgra8Unorm)
+                }
+            } else {
+                warpedNativeTex = nil
+            }
+        } else if useAmdFsr {
+            if runRife {
+                warpedNativeIsFP16 = true
+                warpedNativeTex = try metalCtx.makePrivateTexture(width: inW, height: inH, pixelFormat: .rgba16Float)
+            } else {
+                warpedNativeTex = nil
+            }
+        } else {
+            warpedNativeTex = nil
+        }
+
+        let easuScratchTex: MTLTexture? = useAmdFsr
+            ? try metalCtx.makePrivateTexture(width: outW, height: outH, pixelFormat: .rgba16Float)
+            : nil
+
+        var metalFXInBounceTex: MTLTexture?
+        var metalFXOutBounceTex: MTLTexture?
 
         var rifeBuf0: CVPixelBuffer? = runRife ? try metalCtx.makeIOSurfacePixelBuffer(width: RifeCoreMLRunner.gridSize, height: RifeCoreMLRunner.gridSize) : nil
         var rifeBuf1: CVPixelBuffer? = runRife ? try metalCtx.makeIOSurfacePixelBuffer(width: RifeCoreMLRunner.gridSize, height: RifeCoreMLRunner.gridSize) : nil
@@ -335,7 +405,63 @@ final class VideoEnhancementPipeline {
             }
         }
 
-        /// Processes a single non-interpolated frame (either FSR 1.0 upscale or direct size-matched GPU copy) and appends it.
+        /// Encodes either Apple MetalFX Spatial Upscaling or AMD FSR 1.0 (EASU + RCAS) into `commandBuffer`.
+        func encodeSelectedUpscaler(
+            commandBuffer: MTLCommandBuffer,
+            source: MTLTexture,
+            destination: MTLTexture,
+            fromRifeIntermediate: Bool
+        ) throws {
+            if useMetalFX {
+                let activeScaler = (fromRifeIntermediate ? rifeMetalFXScaler : primaryMetalFXScaler) ?? primaryMetalFXScaler
+                guard let scaler = activeScaler else {
+                    throw EnhancementError.metalFXUnsupported
+                }
+
+                let effectiveSrc: MTLTexture
+                if source.usage.contains(scaler.colorTextureUsage) {
+                    effectiveSrc = source
+                } else {
+                    let bounceFormat: MTLPixelFormat = (fromRifeIntermediate && warpedNativeIsFP16) ? .rgba16Float : .bgra8Unorm
+                    if metalFXInBounceTex == nil || metalFXInBounceTex?.pixelFormat != bounceFormat {
+                        metalFXInBounceTex = try metalCtx.makePrivateTexture(width: inW, height: inH, pixelFormat: bounceFormat)
+                    }
+                    let bounceIn = metalFXInBounceTex!
+                    metalCtx.encodeResize(commandBuffer: commandBuffer, source: source, destination: bounceIn)
+                    effectiveSrc = bounceIn
+                }
+
+                if destination.usage.contains(scaler.outputTextureUsage) {
+                    metalCtx.encodeMetalFXUpscale(
+                        commandBuffer: commandBuffer,
+                        scaler: scaler,
+                        source: effectiveSrc,
+                        destination: destination
+                    )
+                } else {
+                    if metalFXOutBounceTex == nil {
+                        metalFXOutBounceTex = try metalCtx.makePrivateTexture(width: outW, height: outH, pixelFormat: .bgra8Unorm)
+                    }
+                    let bounceOut = metalFXOutBounceTex!
+                    metalCtx.encodeMetalFXUpscale(
+                        commandBuffer: commandBuffer,
+                        scaler: scaler,
+                        source: effectiveSrc,
+                        destination: bounceOut
+                    )
+                    metalCtx.encodeResize(commandBuffer: commandBuffer, source: bounceOut, destination: destination)
+                }
+            } else if let easuScratch = easuScratchTex {
+                metalCtx.encodeFsr1Upscale(
+                    commandBuffer: commandBuffer,
+                    source: source,
+                    easuScratch: easuScratch,
+                    destination: destination
+                )
+            }
+        }
+
+        /// Processes a single non-interpolated frame (either FSR 1.0 / MetalFX upscale or direct size-matched GPU copy) and appends it.
         func emitDirectOrUpscaledFrame(sourcePB: CVPixelBuffer, pts: CMTime) throws {
             try autoreleasepool {
                 let outPB = try allocateOutputPixelBuffer()
@@ -346,12 +472,12 @@ final class VideoEnhancementPipeline {
                     throw EnhancementError.metalUnavailable
                 }
 
-                if runFsr, let easuScratch = easuScratchTex {
-                    metalCtx.encodeFsr1Upscale(
+                if runFsr {
+                    try encodeSelectedUpscaler(
                         commandBuffer: cmdBuf,
                         source: srcWrapped.texture,
-                        easuScratch: easuScratch,
-                        destination: outWrapped.texture
+                        destination: outWrapped.texture,
+                        fromRifeIntermediate: false
                     )
                 } else {
                     metalCtx.encodeResize(
@@ -393,7 +519,7 @@ final class VideoEnhancementPipeline {
 
         do {
             if !runRife {
-                // Mode A: FSR 1.0 Super-Resolution Only
+                // Mode A: Super-Resolution Only (AMD FSR 1.0 or Apple MetalFX)
                 try emitDirectOrUpscaledFrame(sourcePB: firstPB, pts: firstPTS)
 
                 while true {
@@ -412,7 +538,7 @@ final class VideoEnhancementPipeline {
                     if shouldBreak { break }
                 }
             } else {
-                // Mode B (RIFE Only) & Mode C (RIFE Interpolation First -> AMD FSR 1.0 Super-Resolution Second)
+                // Mode B (RIFE Only) & Mode C (RIFE Interpolation First -> AMD FSR 1.0 / Apple MetalFX Super-Resolution Second)
                 guard let runner = rifeRunner,
                       var buf512Prev = rifeBuf0,
                       var buf512Curr = rifeBuf1 else {
@@ -451,7 +577,7 @@ final class VideoEnhancementPipeline {
                         continue
                     }
 
-                    // Sub-frame k = 0: Emit original frame `prevPB` (upscaled via FSR 1.0 if enabled)
+                    // Sub-frame k = 0: Emit original frame `prevPB` (upscaled via FSR 1.0 / MetalFX if enabled)
                     try emitDirectOrUpscaledFrame(sourcePB: prevPB, pts: prev60k)
 
                     // Downsample `currPB` once to 512x512 for all intermediate timesteps in this pair
@@ -490,7 +616,7 @@ final class VideoEnhancementPipeline {
                                     throw EnhancementError.metalUnavailable
                                 }
 
-                                if runFsr, let nativeWarpTex = warpedNativeTex, let easuScratch = easuScratchTex {
+                                if runFsr, let nativeWarpTex = warpedNativeTex {
                                     // Step 1: Full-resolution RIFE backward warp & blend at native resolution
                                     metalCtx.encodeRifeWarpBlend(
                                         commandBuffer: cmdBuf,
@@ -500,12 +626,12 @@ final class VideoEnhancementPipeline {
                                         layout: flowLayout,
                                         destination: nativeWarpTex
                                     )
-                                    // Step 2: AMD FSR 1.0 (EASU + RCAS) upscale on the interpolated frame
-                                    metalCtx.encodeFsr1Upscale(
+                                    // Step 2: Selected Super-Resolution (AMD FSR 1.0 or Apple MetalFX) on interpolated frame
+                                    try encodeSelectedUpscaler(
                                         commandBuffer: cmdBuf,
                                         source: nativeWarpTex,
-                                        easuScratch: easuScratch,
-                                        destination: outWrapped.texture
+                                        destination: outWrapped.texture,
+                                        fromRifeIntermediate: true
                                     )
                                 } else {
                                     // RIFE-only: warp & blend directly into output CVPixelBuffer

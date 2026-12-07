@@ -23,6 +23,8 @@ targets:
         excludes:
           - "Models/**"
           - "Resources/Info.plist"
+    dependencies:
+      - sdk: MetalFX.framework
     info:
       path: RifeFSRVideoEnhancer/Resources/Info.plist
     settings:

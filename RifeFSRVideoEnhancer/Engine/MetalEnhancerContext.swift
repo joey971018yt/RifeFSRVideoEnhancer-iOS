@@ -1,6 +1,7 @@
 import CoreVideo
 import Foundation
 import Metal
+import MetalFX
 
 /// Matches `FsrEasuUniforms` in `VideoEnhancerShaders.metal`
 struct FsrEasuUniforms {
@@ -21,6 +22,11 @@ struct RifeFlowBufferLayout {
 }
 
 final class MetalEnhancerContext {
+    static var isMetalFXSupportedOnDevice: Bool {
+        guard let dev = MTLCreateSystemDefaultDevice() else { return false }
+        return MTLFXSpatialScalerDescriptor.supportsDevice(dev)
+    }
+
     let device: MTLDevice
     let commandQueue: MTLCommandQueue
     private var textureCache: CVMetalTextureCache
@@ -69,24 +75,45 @@ final class MetalEnhancerContext {
         CVMetalTextureCacheFlush(textureCache, 0)
     }
 
-    /// Creates a zero-copy `MTLTexture` view backed directly by an IOSurface `CVPixelBuffer`.
-    /// Keep the returned `CVMetalTexture` alive until the `MTLCommandBuffer` finishes executing.
+    /// Creates a zero-copy `MTLTexture` view backed directly by an IOSurface `CVPixelBuffer`
+    /// with `.shaderRead`, `.shaderWrite`, and `.renderTarget` usage so both Compute Shaders (FSR 1.0)
+    /// and Render-Pass Spatial Scalers (Apple MetalFX) can read/write directly.
     func makeTexture(from pixelBuffer: CVPixelBuffer) throws -> (cvTexture: CVMetalTexture, texture: MTLTexture) {
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
 
+        let usageFlags = MTLTextureUsage([.shaderRead, .shaderWrite, .renderTarget]).rawValue
+        let texAttrs: [String: Any] = [
+            kCVMetalTextureUsage as String: usageFlags
+        ]
+
         var cvTexOut: CVMetalTexture?
-        let status = CVMetalTextureCacheCreateTextureFromImage(
+        var status = CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault,
             textureCache,
             pixelBuffer,
-            nil,
+            texAttrs as CFDictionary,
             .bgra8Unorm,
             width,
             height,
             0,
             &cvTexOut
         )
+
+        if status != kCVReturnSuccess || cvTexOut == nil {
+            status = CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault,
+                textureCache,
+                pixelBuffer,
+                nil,
+                .bgra8Unorm,
+                width,
+                height,
+                0,
+                &cvTexOut
+            )
+        }
+
         guard status == kCVReturnSuccess,
               let cvTex = cvTexOut,
               let mtlTex = CVMetalTextureGetTexture(cvTex) else {
@@ -95,20 +122,47 @@ final class MetalEnhancerContext {
         return (cvTex, mtlTex)
     }
 
-    /// Allocates a GPU-private FP16 intermediate texture (zero CPU RAM footprint, full precision between RIFE & FSR passes).
-    func makePrivateFloat16Texture(width: Int, height: Int) throws -> MTLTexture {
+    /// Allocates a GPU-private intermediate texture (zero CPU RAM footprint) supporting both Compute & RenderTarget usage.
+    func makePrivateTexture(
+        width: Int,
+        height: Int,
+        pixelFormat: MTLPixelFormat = .rgba16Float
+    ) throws -> MTLTexture {
         let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float,
+            pixelFormat: pixelFormat,
             width: width,
             height: height,
             mipmapped: false
         )
         desc.storageMode = .private
-        desc.usage = [.shaderRead, .shaderWrite]
+        desc.usage = [.shaderRead, .shaderWrite, .renderTarget]
         guard let tex = device.makeTexture(descriptor: desc) else {
             throw EnhancementError.pixelBufferAllocationFailed
         }
         return tex
+    }
+
+    /// Creates an Apple native `MTLFXSpatialScaler` instance for the specified input/output formats and dimensions.
+    func makeMetalFXSpatialScaler(
+        inputWidth: Int,
+        inputHeight: Int,
+        inputFormat: MTLPixelFormat,
+        outputWidth: Int,
+        outputHeight: Int,
+        outputFormat: MTLPixelFormat = .bgra8Unorm
+    ) -> MTLFXSpatialScaler? {
+        guard MTLFXSpatialScalerDescriptor.supportsDevice(device) else {
+            return nil
+        }
+        let desc = MTLFXSpatialScalerDescriptor()
+        desc.inputWidth = inputWidth
+        desc.inputHeight = inputHeight
+        desc.colorTextureFormat = inputFormat
+        desc.outputWidth = outputWidth
+        desc.outputHeight = outputHeight
+        desc.outputTextureFormat = outputFormat
+        desc.colorProcessingMode = .perceptual
+        return desc.makeSpatialScaler(device: device)
     }
 
     /// Allocates an IOSurface-backed `kCVPixelFormatType_32BGRA` pixel buffer shared zero-copy between Metal and Core ML.
@@ -134,7 +188,7 @@ final class MetalEnhancerContext {
         return pb
     }
 
-    // MARK: - Compute Pass Encoders
+    // MARK: - Compute & MetalFX Pass Encoders
 
     func encodeResize(
         commandBuffer: MTLCommandBuffer,
@@ -207,6 +261,19 @@ final class MetalEnhancerContext {
             dispatch2D(encoder: rcasEncoder, pipeline: fsrRcasPipeline, width: destination.width, height: destination.height)
             rcasEncoder.endEncoding()
         }
+    }
+
+    func encodeMetalFXUpscale(
+        commandBuffer: MTLCommandBuffer,
+        scaler: MTLFXSpatialScaler,
+        source: MTLTexture,
+        destination: MTLTexture
+    ) {
+        scaler.colorTexture = source
+        scaler.inputContentWidth = source.width
+        scaler.inputContentHeight = source.height
+        scaler.outputTexture = destination
+        scaler.encode(commandBuffer: commandBuffer)
     }
 
     private func dispatch2D(

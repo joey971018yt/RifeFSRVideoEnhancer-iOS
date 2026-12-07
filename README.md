@@ -1,13 +1,16 @@
-# RIFE + AMD FSR 1.0 影片補幀與超分 iOS App
+# RIFE + AMD FSR 1.0 / Apple MetalFX 影片補幀與超分 iOS App
 
-結合 **RIFE v4.7 (Core ML FP16)** 光流補幀模型與 **AMD FidelityFX Super Resolution 1.0 (Metal Compute Shader EASU + RCAS)** 的原生 iOS 影片增強工具（支援 iOS 16.0+）。
+結合 **RIFE v4.7 (Core ML FP16)** 光流補幀模型，以及可自由切換的 **AMD FidelityFX Super Resolution 1.0 (Metal Compute Shader EASU + RCAS)** 與 **Apple 原生 MetalFX Spatial Upscaling (`MTLFXSpatialScaler`)** 的原生 iOS 影片增強工具（支援 iOS 16.0+）。
 
 ## 核心功能
 
-- **自由組合開關**：
+- **自由組合開關與雙超分引擎切換**：
   - **單獨開啟補幀**：僅執行 RIFE v4.7 AI 光流補幀（支援 `2x / 3x / 4x / 5x...` 倍率選擇，最高支援 **120 FPS**，內建轉場硬切保護防止果凍偽影）。
-  - **單獨開啟超分**：僅執行 AMD FSR 1.0（EASU 12-tap 邊緣自適應空間放大 + RCAS 去噪自適應銳化），支援 `1.5x` 與 `2.0x` 倍率。
-  - **同時開啟補幀 + 超分**：嚴格依照 **「先於原解析度執行 RIFE 補幀 → 後執行 AMD FSR 1.0 超分」** 流程，並在單一 Metal Command Buffer 內以 FP16 GPU Private Texture 無損串接，大幅節省記憶體與算力。
+  - **單獨開啟超分（可自選演算法）**：
+    - **AMD FSR 1.0**：EASU 12-tap 邊緣自適應空間放大 + RCAS 去噪自適應銳化（相容所有支援 Metal 的裝置）。
+    - **Apple MetalFX**：呼叫 iOS 16+ 原生 `MTLFXSpatialScaler` 硬體加速空間超分（針對 Apple GPU 深度最佳化）。
+    - 兩者皆支援 `1.5x` 與 `2.0x` 放大倍率。
+  - **同時開啟補幀 + 超分**：嚴格依照 **「先於原解析度執行 RIFE 補幀 → 後執行所選超分演算法（FSR 1.0 或 Apple MetalFX）」** 流程，在單一 Metal Command Buffer 內直接以 GPU Private Texture 串接，大幅節省記憶體與算力。
 - **零拷貝串流架構**：透過 `AVAssetReader` + `CVMetalTextureCache` (`IOSurface`) + `AVAssetWriter` (HEVC 硬體編碼) 逐幀串流處理並自動保留原始音軌，長影片不爆 RAM，亦支援直向/旋轉影片自動校正。
 
 ## 下載與安裝 `.ipa`

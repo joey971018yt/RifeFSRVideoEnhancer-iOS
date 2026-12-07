@@ -93,9 +93,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0"
-          NOTES="### RIFE v4.7 補幀 + AMD FSR 1.0 超分 iOS App (.ipa)
-          - **獨立開關與倍率選擇**：可單獨開啟 RIFE 補幀（最高支援 **120 FPS**）、單獨開啟 AMD FSR 1.0 超分（**1.5x / 2.0x**），或同時開啟（自動依 **先原畫質補幀 → 後超分** 最佳化管線執行）。
+          TAG="v1.1.0"
+          NOTES="### RIFE v4.7 補幀 + 自選 AMD FSR 1.0 / Apple MetalFX 超分 iOS App (.ipa)
+          - **雙超分引擎自由切換**：超分開啟時可自由選擇 **AMD FSR 1.0 (EASU + RCAS)** 或 **Apple 原生 MetalFX Spatial Upscaling (\`MTLFXSpatialScaler\`)**，並支援 **1.5x / 2.0x** 倍率。
+          - **獨立開關與最高 120 FPS 補幀**：可單獨開啟補幀（最高支援 **120 FPS**）、單獨開啟超分，或同時開啟（自動依 **先原畫質 RIFE 補幀 → 後 FSR 1.0 / MetalFX 超分** 最佳化管線執行）。
           - **安裝方式**：下載 \`RifeFSRVideoEnhancer-iOS.ipa\` 後，透過 **AltStore / SideStore / Sideloadly / Feather** 以個人 Apple ID 自簽安裝，或於支援裝置透過 **TrollStore** 直接安裝。"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -103,6 +104,7 @@ jobs:
             gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" RifeFSRVideoEnhancer-iOS.ipa \
-              --title "RifeFSRVideoEnhancer iOS v1.0.0 (.ipa)" \
-              --notes "$NOTES"
+              --title "RifeFSRVideoEnhancer iOS v1.1.0 (.ipa) — FSR 1.0 & Apple MetalFX" \
+              --notes "$NOTES" \
+              --latest
           fi

@@ -25,7 +25,7 @@ struct ContentView: View {
                 .padding(.vertical, 12)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("RIFE + FSR 1.0 影音增強")
+            .navigationTitle("RIFE + FSR / MetalFX 增強")
             .navigationBarTitleDisplayMode(.inline)
             .fileImporter(
                 isPresented: $showFileImporter,
@@ -198,15 +198,15 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: - 3. Independent AMD FSR 1.0 Super-Resolution Card
+    // MARK: - 3. Independent Super-Resolution Card (Selectable AMD FSR 1.0 or Apple MetalFX)
 
     private var fsrControlSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: $viewModel.options.enableFsr) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Label("AMD FSR 1.0 超分", systemImage: "arrow.up.left.and.arrow.down.right")
+                    Label("空間超分放大", systemImage: "arrow.up.left.and.arrow.down.right")
                         .font(.headline)
-                    Text("Metal GPU 硬體加速（EASU 邊緣放大 + RCAS 銳化）")
+                    Text("可自選 AMD FSR 1.0 或 Apple 原生 MetalFX 演算法")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -215,6 +215,42 @@ struct ContentView: View {
 
             if viewModel.options.enableFsr {
                 Divider()
+
+                // Algorithm Selector: AMD FSR 1.0 vs Apple MetalFX
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("超分演算法")
+                        .font(.subheadline.weight(.medium))
+
+                    HStack(spacing: 10) {
+                        ForEach(UpscaleAlgorithm.allCases) { algo in
+                            let isSelected = viewModel.options.upscaleAlgorithm == algo
+                            let unsupported = (algo == .appleMetalFX && !viewModel.isMetalFXSupported)
+
+                            Button {
+                                viewModel.options.upscaleAlgorithm = algo
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Text(algo.title)
+                                        .font(.subheadline.weight(.bold))
+                                    Text(unsupported ? "此裝置不支援" : algo.subtitle)
+                                        .font(.caption2)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .padding(.horizontal, 6)
+                                .background(isSelected ? Color.accentColor : Color(.tertiarySystemFill))
+                                .foregroundStyle(isSelected ? Color.white : (unsupported ? Color.secondary : Color.primary))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(viewModel.isProcessing || unsupported)
+                        }
+                    }
+                }
+
+                // Scale Multiplier Selector: 1.5x / 2.0x
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("超分倍率")
