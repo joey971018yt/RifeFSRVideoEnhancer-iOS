@@ -302,25 +302,25 @@ kernel void fsr1EasuKernel(
     float3 cN = readClamped(inTex, fp + int2( 0,  2)).rgb;
     float3 cO = readClamped(inTex, fp + int2( 1,  2)).rgb;
 
-    float bL = fsrApproxLuma2(cB);
-    float cL = fsrApproxLuma2(cC);
-    float eL = fsrApproxLuma2(cE);
-    float fL = fsrApproxLuma2(cF);
-    float gL = fsrApproxLuma2(cG);
-    float hL = fsrApproxLuma2(cH);
-    float iL = fsrApproxLuma2(cI);
-    float jL = fsrApproxLuma2(cJ);
-    float kL = fsrApproxLuma2(cK);
-    float lL = fsrApproxLuma2(cL);
-    float nL = fsrApproxLuma2(cN);
-    float oL = fsrApproxLuma2(cO);
+    float lumaB = fsrApproxLuma2(cB);
+    float lumaC = fsrApproxLuma2(cC);
+    float lumaE = fsrApproxLuma2(cE);
+    float lumaF = fsrApproxLuma2(cF);
+    float lumaG = fsrApproxLuma2(cG);
+    float lumaH = fsrApproxLuma2(cH);
+    float lumaI = fsrApproxLuma2(cI);
+    float lumaJ = fsrApproxLuma2(cJ);
+    float lumaK = fsrApproxLuma2(cK);
+    float lumaL = fsrApproxLuma2(cL);
+    float lumaN = fsrApproxLuma2(cN);
+    float lumaO = fsrApproxLuma2(cO);
 
     float2 dir = float2(0.0f);
     float len = 0.0f;
-    fsrEasuSetF(dir, len, pp, true,  false, false, false, bL, eL, fL, gL, jL);
-    fsrEasuSetF(dir, len, pp, false, true,  false, false, cL, fL, gL, hL, kL);
-    fsrEasuSetF(dir, len, pp, false, false, true,  false, fL, iL, jL, kL, nL);
-    fsrEasuSetF(dir, len, pp, false, false, false, true,  gL, jL, kL, lL, oL);
+    fsrEasuSetF(dir, len, pp, true,  false, false, false, lumaB, lumaE, lumaF, lumaG, lumaJ);
+    fsrEasuSetF(dir, len, pp, false, true,  false, false, lumaC, lumaF, lumaG, lumaH, lumaK);
+    fsrEasuSetF(dir, len, pp, false, false, true,  false, lumaF, lumaI, lumaJ, lumaK, lumaN);
+    fsrEasuSetF(dir, len, pp, false, false, false, true,  lumaG, lumaJ, lumaK, lumaL, lumaO);
 
     float2 dir2 = dir * dir;
     float dirR = dir2.x + dir2.y;
