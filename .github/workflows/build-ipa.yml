@@ -13,7 +13,7 @@ permissions:
 jobs:
   build-ipa:
     name: Build & Package RifeFSRVideoEnhancer.ipa
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
