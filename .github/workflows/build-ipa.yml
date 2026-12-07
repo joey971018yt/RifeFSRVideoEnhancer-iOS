@@ -10,7 +10,7 @@ on:
       runner:
         description: "macOS Runner Image"
         required: false
-        default: "macos-15-intel"
+        default: "macos-26-intel"
 
 permissions:
   contents: write
@@ -18,18 +18,24 @@ permissions:
 jobs:
   build-ipa:
     name: Build & Package RifeFSRVideoEnhancer.ipa
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
+      - name: Install XcodeGen & Metal Toolchain
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
           xcodegen --version
           xcodebuild -version
+          if ! xcrun -sdk iphoneos metal -v >/dev/null 2>&1; then
+            echo "Installing Xcode 26 MetalToolchain component..."
+            sudo xcodebuild -runFirstLaunch
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -f metal
 
       - name: Generate Xcode Project
         run: xcodegen generate
