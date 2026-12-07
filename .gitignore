@@ -1,0 +1,9 @@
+build/
+DerivedData/
+package/
+*.ipa
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+.DS_Store
+__pycache__/
+*.pyc

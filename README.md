@@ -1,2 +1,33 @@
-# RifeFSRVideoEnhancer-iOS
-iOS Video Frame Interpolation (RIFE up to 120fps) &amp; Super-Resolution (AMD FSR 1.0) App
+# RIFE + AMD FSR 1.0 影片補幀與超分 iOS App
+
+結合 **RIFE v4.7 (Core ML FP16)** 光流補幀模型與 **AMD FidelityFX Super Resolution 1.0 (Metal Compute Shader EASU + RCAS)** 的原生 iOS 影片增強工具（支援 iOS 16.0+）。
+
+## 核心功能
+
+- **自由組合開關**：
+  - **單獨開啟補幀**：僅執行 RIFE v4.7 AI 光流補幀（支援 `2x / 3x / 4x / 5x...` 倍率選擇，最高支援 **120 FPS**，內建轉場硬切保護防止果凍偽影）。
+  - **單獨開啟超分**：僅執行 AMD FSR 1.0（EASU 12-tap 邊緣自適應空間放大 + RCAS 去噪自適應銳化），支援 `1.5x` 與 `2.0x` 倍率。
+  - **同時開啟補幀 + 超分**：嚴格依照 **「先於原解析度執行 RIFE 補幀 → 後執行 AMD FSR 1.0 超分」** 流程，並在單一 Metal Command Buffer 內以 FP16 GPU Private Texture 無損串接，大幅節省記憶體與算力。
+- **零拷貝串流架構**：透過 `AVAssetReader` + `CVMetalTextureCache` (`IOSurface`) + `AVAssetWriter` (HEVC 硬體編碼) 逐幀串流處理並自動保留原始音軌，長影片不爆 RAM，亦支援直向/旋轉影片自動校正。
+
+## 下載與安裝 `.ipa`
+
+1. 前往本儲存庫的 [**Releases 頁面**](../../releases/latest) 下載最新的 `RifeFSRVideoEnhancer-iOS.ipa`。
+2. 使用以下任一常用工具安裝至 iPhone / iPad：
+   - **Sideloadly**（Windows / macOS）：插線或 Wi-Fi 選擇 `.ipa`，輸入個人免費 Apple ID 簽名安裝。
+   - **AltStore / SideStore / Feather**：於 iPhone 上匯入 `.ipa` 自簽安裝。
+   - **TrollStore**：已套用 Ad-hoc 簽名，可直接匯入安裝。
+
+## 自行編譯（macOS + Xcode 16+）
+
+```bash
+brew install xcodegen
+xcodegen generate
+open RifeFSRVideoEnhancer.xcodeproj
+```
+
+如需重新從官方 PyTorch RIFE v4.7 權重轉換 Core ML 模型：
+
+```bash
+python3 scripts/convert_rife_to_coreml.py
+```
