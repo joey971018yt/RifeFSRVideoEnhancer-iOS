@@ -6,6 +6,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS Runner Image"
+        required: false
+        default: "macos-15-intel"
 
 permissions:
   contents: write
@@ -13,7 +18,7 @@ permissions:
 jobs:
   build-ipa:
     name: Build & Package RifeFSRVideoEnhancer.ipa
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
