@@ -27,6 +27,28 @@ targets:
       - sdk: MetalFX.framework
     info:
       path: RifeFSRVideoEnhancer/Resources/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: zh-Hant
+        CFBundleDisplayName: RIFE超分補幀
+        CFBundleShortVersionString: "1.1.1"
+        CFBundleVersion: "3"
+        LSRequiresIPhoneOS: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        NSPhotoLibraryUsageDescription: "需要相簿讀取權限，以選取要進行補幀與超分處理的影片。"
+        NSPhotoLibraryAddUsageDescription: "需要相簿寫入權限，以將 RIFE 補幀與 AMD FSR 1.0 / Apple MetalFX 超分處理後的影片儲存至相簿。"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rifefsr.videoenhancer

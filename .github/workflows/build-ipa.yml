@@ -67,6 +67,8 @@ jobs:
           test -f "$APP_PATH/default.metallib"
           test -d "$APP_PATH/RifeFlowNet.mlmodelc"
           test -f "$APP_PATH/Info.plist"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSPhotoLibraryAddUsageDescription"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "UILaunchScreen"
           file "$APP_PATH/RifeFSRVideoEnhancer"
 
           # Apply ad-hoc signature so IPA works directly in TrollStore AND can be re-signed by AltStore / Sideloadly / Feather
