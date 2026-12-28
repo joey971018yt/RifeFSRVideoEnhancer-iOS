@@ -18,6 +18,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "1.3.0",
+          "buildVersion": "5",
+          "date": "2026-12-28T08:57:39Z",
+          "localizedDescription": "v1.3.0: 新增輸出碼率控制（低/中/高推薦值與自訂拉桿/鍵盤輸入，上限 300 Mbps）",
+          "downloadURL": "https://github.com/joey971018yt/RifeFSRVideoEnhancer-iOS/releases/download/v1.3.0/RifeFSRVideoEnhancer-iOS.ipa",
+          "size": 10714476,
+          "sha256": "6d37a10495ae3d9e5b979e3807899e7bb4f7e7a32d038c68587d210706df6491",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.2.0",
           "buildVersion": "4",
           "date": "2026-12-28T08:26:28Z",
