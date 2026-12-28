@@ -18,6 +18,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "1.2.0",
+          "buildVersion": "4",
+          "date": "2026-12-28T08:26:28Z",
+          "localizedDescription": "v1.2.0: 新增端到端 10-bit HDR 色彩管線（BT.2020 HLG / HDR10 PQ / Dolby Vision，FP16 + HEVC Main10）與匯入影片格式參數狀態欄",
+          "downloadURL": "https://github.com/joey971018yt/RifeFSRVideoEnhancer-iOS/releases/download/v1.2.0/RifeFSRVideoEnhancer-iOS.ipa",
+          "size": 10673807,
+          "sha256": "d47ddc1891c0ba75f1045577f8c24fc5ea1e34df6cd2326c8e11a900041e8ca4",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.1.1",
           "buildVersion": "3",
           "date": "2026-12-08T04:07:27Z",
