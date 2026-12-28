@@ -111,6 +111,7 @@ jobs:
           DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/RifeFSRVideoEnhancer-iOS.ipa"
           NOTES="### RIFE v4.7 補幀 + 自選 AMD FSR 1.0 / Apple MetalFX 超分 iOS App (v${APP_VERSION})
           - **更新內容**：${COMMIT_MSG}
+          - **輸出碼率自訂控制**：提供「低 / 中 / 高」動態推薦值，以及「自訂」拉桿與鍵盤輸入（1–300 Mbps），並即時預估成品檔案大小。
           - **端到端 10-bit HDR 色彩管線**：支援 BT.2020 HLG / HDR10 PQ / Dolby Vision 來源自動啟用 10-bit (\`x420\` ↔ FP16 \`rgba16Float\` ↔ \`HEVC Main10\`) 無損 HDR 管線，並可自由切換「自動偵測 / 強制 10-bit / 8-bit SDR」。
           - **影片格式參數狀態欄**：匯入影片後於處理前即顯示解析度、幀率、編碼/容器、色深與 HDR 動態範圍、色彩空間、碼率/檔案大小、時長幀數與音訊規格。
           - **雙超分引擎自由切換**：超分開啟時可自由選擇 **AMD FSR 1.0 (EASU + RCAS)** 或 **Apple 原生 MetalFX Spatial Upscaling (\`MTLFXSpatialScaler\`)**，並支援 **1.5x / 2.0x** 倍率。

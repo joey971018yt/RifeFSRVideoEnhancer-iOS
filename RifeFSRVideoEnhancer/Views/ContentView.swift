@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @StateObject private var viewModel = EnhancerViewModel()
     @State private var showFileImporter = false
+    @FocusState private var isBitrateFieldFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,7 @@ struct ContentView: View {
                     colorPipelineSection
                     rifeControlSection
                     fsrControlSection
+                    bitrateControlSection
                     pipelineOverviewCard
                     actionAndProgressSection
 
@@ -30,9 +32,19 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color(.systemGroupedBackground))
             .navigationTitle("RIFE + FSR / MetalFX 增強")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        isBitrateFieldFocused = false
+                        viewModel.commitCustomBitrateText()
+                    }
+                }
+            }
             .fileImporter(
                 isPresented: $showFileImporter,
                 allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie],
@@ -521,7 +533,146 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: - 5. Active Pipeline Summary Banner
+    // MARK: - 5. Output Bitrate Control Card
+
+    private var bitrateControlSection: some View {
+        let currentTargetMbps = viewModel.options.targetBitrateMbps(for: viewModel.sourceMetadata)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("輸出碼率", systemImage: "slider.horizontal.3")
+                    .font(.headline)
+                Spacer()
+                Text(EnhancementOptions.formatBitrateMbps(currentTargetMbps))
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.15))
+                    .foregroundStyle(Color.accentColor)
+                    .clipShape(Capsule())
+            }
+
+            HStack(spacing: 8) {
+                ForEach(BitratePreset.allCases) { preset in
+                    let isSelected = viewModel.options.bitratePreset == preset
+                    let presetMbps = viewModel.options.recommendedBitrateMbps(
+                        for: preset,
+                        metadata: viewModel.sourceMetadata
+                    )
+                    Button {
+                        if preset != .custom {
+                            isBitrateFieldFocused = false
+                        }
+                        viewModel.selectBitratePreset(preset)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(preset.title)
+                                .font(.subheadline.weight(.bold))
+                            Text(EnhancementOptions.formatShortBitrateMbps(presetMbps))
+                                .font(.caption2.monospacedDigit())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(isSelected ? Color.accentColor : Color(.tertiarySystemFill))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.isProcessing)
+                }
+            }
+
+            if viewModel.options.bitratePreset == .custom {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("自訂目標碼率")
+                                .font(.subheadline.weight(.medium))
+                            Text("範圍 1–300 Mbps")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        TextField("Mbps", text: $viewModel.customBitrateText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 82)
+                            .focused($isBitrateFieldFocused)
+                            .disabled(viewModel.isProcessing)
+                            .onChange(of: viewModel.customBitrateText) { newText in
+                                if isBitrateFieldFocused {
+                                    viewModel.updateCustomBitrateFromTextTyping(newText)
+                                }
+                            }
+                            .onChange(of: isBitrateFieldFocused) { focused in
+                                if !focused {
+                                    viewModel.commitCustomBitrateText()
+                                }
+                            }
+
+                        Text("Mbps")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(spacing: 4) {
+                        Slider(
+                            value: Binding(
+                                get: { viewModel.options.customBitrateMbps },
+                                set: { newValue in
+                                    isBitrateFieldFocused = false
+                                    viewModel.updateCustomBitrateFromSlider(newValue)
+                                }
+                            ),
+                            in: EnhancementOptions.minCustomBitrateMbps...EnhancementOptions.maxCustomBitrateMbps,
+                            step: 1.0
+                        )
+                        .disabled(viewModel.isProcessing)
+
+                        HStack {
+                            Text("1 Mbps")
+                            Spacer()
+                            Text("150 Mbps")
+                            Spacer()
+                            Text("300 Mbps")
+                        }
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+
+                    if viewModel.options.customBitrateMbps >= 150.0 {
+                        Text("高碼率可保留極致細節，成品檔案體積會明顯增大")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(viewModel.options.bitratePreset.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let meta = viewModel.sourceMetadata,
+                   let estMB = viewModel.options.estimatedOutputSizeMB(for: meta) {
+                    Text("預估輸出大小：約 \(EnhancementOptions.formatEstimatedSizeMB(estMB))（原片 \(meta.formattedBitrate) · \(meta.formattedFileSize)）")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    // MARK: - 6. Active Pipeline Summary Banner
 
     private var pipelineOverviewCard: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -547,10 +698,11 @@ struct ContentView: View {
                 )
                 let outFPS = viewModel.options.outputFPS(for: meta.nominalFPS)
                 let is10Bit = viewModel.options.shouldUse10BitPipeline(for: meta)
+                let targetMbps = viewModel.options.targetBitrateMbps(for: meta)
 
                 Divider()
                 HStack(spacing: 8) {
-                    Text("預計輸出：\(outDisp.width)×\(outDisp.height) · \(String(format: "%.0f FPS", outFPS)) · \(is10Bit ? (meta.isHDR ? "10-bit HDR" : "10-bit") : "8-bit SDR")")
+                    Text("預計輸出：\(outDisp.width)×\(outDisp.height) · \(String(format: "%.0f FPS", outFPS)) · \(is10Bit ? (meta.isHDR ? "10-bit HDR" : "10-bit") : "8-bit SDR") · \(EnhancementOptions.formatBitrateMbps(targetMbps))")
                         .font(.caption.monospacedDigit().weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -692,10 +844,14 @@ struct ContentView: View {
             HStack {
                 Text("色彩管線：\(res.outputColorLabel)")
                 Spacer()
-                Text(String(format: "總耗時：%.1f 秒", res.elapsedSeconds))
+                Text("平均碼率：\(EnhancementOptions.formatBitrateMbps(res.outputBitrateMbps))")
             }
-            .font(.caption2)
+            .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
+
+            Text(String(format: "總耗時：%.1f 秒", res.elapsedSeconds))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
 
             HStack(spacing: 10) {
                 Button {

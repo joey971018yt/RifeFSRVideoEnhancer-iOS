@@ -189,11 +189,12 @@ final class VideoEnhancementPipeline {
             throw EnhancementError.writerSetupFailed(error.localizedDescription)
         }
 
-        let bitrateFactor = use10Bit ? 0.13 : 0.10
-        let minBitrate = use10Bit ? 12_000_000 : 8_000_000
-        let maxBitrate = use10Bit ? 140_000_000 : 120_000_000
-        let rawBitrate = Int(Double(outW * outH) * min(outFPS, 120.0) * bitrateFactor)
-        let targetBitrate = min(max(rawBitrate, minBitrate), maxBitrate)
+        let targetBitrate = options.targetBitrateBps(
+            outputWidth: outW,
+            outputHeight: outH,
+            outputFPS: outFPS,
+            use10Bit: use10Bit
+        )
 
         func make8BitVideoSettings(codec: AVVideoCodecType) -> [String: Any] {
             return [
@@ -1124,6 +1125,13 @@ final class VideoEnhancementPipeline {
             )
         )
 
+        let actualBitrateMbps: Double
+        if fileSize > 0 && metadata.durationSeconds > 0 {
+            actualBitrateMbps = (Double(fileSize) * 8.0 / metadata.durationSeconds) / 1_000_000.0
+        } else {
+            actualBitrateMbps = Double(targetBitrate) / 1_000_000.0
+        }
+
         return EnhancementResult(
             outputURL: outputURL,
             outputDisplayWidth: dispOut.width,
@@ -1131,6 +1139,7 @@ final class VideoEnhancementPipeline {
             outputFPS: outFPS,
             outputBitDepth: use10Bit ? 10 : 8,
             outputColorLabel: options.activeColorPipelineLabel(for: metadata),
+            outputBitrateMbps: actualBitrateMbps,
             totalFramesWritten: writtenFrames,
             elapsedSeconds: totalElapsed,
             fileSizeBytes: fileSize

@@ -35,6 +35,7 @@ final class EnhancerViewModel: ObservableObject {
 
     @Published var sourceMetadata: VideoMetadata?
     @Published var options = EnhancementOptions()
+    @Published var customBitrateText: String = "35"
 
     @Published var isLoadingSource: Bool = false
     @Published var isProcessing: Bool = false
@@ -47,6 +48,7 @@ final class EnhancerViewModel: ObservableObject {
 
     private var cancelToken: PipelineCancelToken?
     private var importedTempURL: URL?
+    private var hasUserEditedCustomBitrate: Bool = false
 
     let isMetalFXSupported: Bool = MetalEnhancerContext.isMetalFXSupportedOnDevice
 
@@ -68,6 +70,44 @@ final class EnhancerViewModel: ObservableObject {
             return false
         }
         return true
+    }
+
+    func selectBitratePreset(_ preset: BitratePreset) {
+        if preset == .custom && !hasUserEditedCustomBitrate {
+            let basePreset: BitratePreset = (options.bitratePreset == .custom) ? .medium : options.bitratePreset
+            let seeded = options.recommendedBitrateMbps(for: basePreset, metadata: sourceMetadata)
+            options.customBitrateMbps = seeded
+            customBitrateText = EnhancementOptions.formatEditableBitrateMbps(seeded)
+        }
+        options.bitratePreset = preset
+    }
+
+    func updateCustomBitrateFromSlider(_ newValue: Double) {
+        hasUserEditedCustomBitrate = true
+        let clamped = EnhancementOptions.clampBitrateMbps(newValue)
+        options.customBitrateMbps = clamped
+        customBitrateText = EnhancementOptions.formatEditableBitrateMbps(clamped)
+    }
+
+    func updateCustomBitrateFromTextTyping(_ text: String) {
+        let normalized = text
+            .replacingOccurrences(of: ",", with: ".")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Double(normalized), parsed.isFinite, parsed > 0 {
+            hasUserEditedCustomBitrate = true
+            options.customBitrateMbps = EnhancementOptions.clampBitrateMbps(parsed)
+        }
+    }
+
+    func commitCustomBitrateText() {
+        let normalized = customBitrateText
+            .replacingOccurrences(of: ",", with: ".")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Double(normalized), parsed.isFinite, parsed > 0 {
+            hasUserEditedCustomBitrate = true
+            options.customBitrateMbps = EnhancementOptions.clampBitrateMbps(parsed)
+        }
+        customBitrateText = EnhancementOptions.formatEditableBitrateMbps(options.customBitrateMbps)
     }
 
     func loadFromPhotosPicker(_ item: PhotosPickerItem) async {
@@ -137,6 +177,7 @@ final class EnhancerViewModel: ObservableObject {
             previewPlayer = nil
             result = nil
             progress = nil
+            hasUserEditedCustomBitrate = false
 
             // Adjust RIFE multiplier so output stays within 120 FPS limit
             let validMults = EnhancementOptions.validMultipliers(for: meta.nominalFPS)
@@ -145,6 +186,10 @@ final class EnhancerViewModel: ObservableObject {
             } else if !validMults.contains(options.rifeMultiplier) {
                 options.rifeMultiplier = validMults.last ?? 2
             }
+
+            let seededBitrate = options.recommendedBitrateMbps(for: .medium, metadata: meta)
+            options.customBitrateMbps = seededBitrate
+            customBitrateText = EnhancementOptions.formatEditableBitrateMbps(seededBitrate)
         } catch {
             if isTemporaryCopy {
                 try? FileManager.default.removeItem(at: url)
@@ -155,6 +200,8 @@ final class EnhancerViewModel: ObservableObject {
 
     func startEnhancement() {
         guard let meta = sourceMetadata, !isProcessing else { return }
+
+        commitCustomBitrateText()
 
         errorMessage = nil
         statusBanner = nil

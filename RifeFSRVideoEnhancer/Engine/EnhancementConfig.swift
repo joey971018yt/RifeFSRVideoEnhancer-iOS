@@ -64,6 +64,33 @@ enum ColorPipelineMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum BitratePreset: String, CaseIterable, Identifiable {
+    case low = "low"
+    case medium = "medium"
+    case high = "high"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .low: return "低"
+        case .medium: return "中"
+        case .high: return "高"
+        case .custom: return "自訂"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .low: return "推薦低碼率：節省空間、適合社群分享"
+        case .medium: return "推薦中碼率：畫質與檔案大小均衡（預設）"
+        case .high: return "推薦高碼率：高細節保留、接近母帶畫質"
+        case .custom: return "自由拉動拉桿或鍵盤輸入精確目標碼率（1–300 Mbps）"
+        }
+    }
+}
+
 enum VideoDynamicRange: String {
     case dolbyVision = "Dolby Vision"
     case hdr10PQ = "HDR10 (PQ)"
@@ -555,6 +582,8 @@ struct VideoMetadata {
 struct EnhancementOptions {
     static let maxSupportedFPS: Double = 120.0
     static let candidateMultipliers: [Int] = [2, 3, 4, 5, 6, 8]
+    static let minCustomBitrateMbps: Double = 1.0
+    static let maxCustomBitrateMbps: Double = 300.0
 
     var enableRife: Bool = true
     var rifeMultiplier: Int = 2
@@ -562,9 +591,140 @@ struct EnhancementOptions {
     var upscaleAlgorithm: UpscaleAlgorithm = .amdFsr1
     var fsrScale: FsrScaleOption = .x2_0
     var colorPipelineMode: ColorPipelineMode = .auto
+    var bitratePreset: BitratePreset = .medium
+    var customBitrateMbps: Double = 35.0
 
     var isAnyEnabled: Bool {
         enableRife || enableFsr
+    }
+
+    static func clampBitrateMbps(_ mbps: Double) -> Double {
+        min(max(mbps, minCustomBitrateMbps), maxCustomBitrateMbps)
+    }
+
+    static func formatBitrateMbps(_ mbps: Double) -> String {
+        if mbps >= 10.0 {
+            return String(format: "%.0f Mbps", mbps)
+        }
+        return String(format: "%.1f Mbps", mbps)
+    }
+
+    static func formatShortBitrateMbps(_ mbps: Double) -> String {
+        if mbps >= 10.0 || abs(mbps.rounded() - mbps) < 0.05 {
+            return "\(Int(mbps.rounded()))M"
+        }
+        return String(format: "%.1fM", mbps)
+    }
+
+    static func formatEditableBitrateMbps(_ mbps: Double) -> String {
+        if abs(mbps.rounded() - mbps) < 0.05 {
+            return String(format: "%.0f", mbps.rounded())
+        }
+        return String(format: "%.1f", mbps)
+    }
+
+    static func formatEstimatedSizeMB(_ mb: Double) -> String {
+        if mb >= 1024.0 {
+            return String(format: "%.2f GB", mb / 1024.0)
+        }
+        return String(format: "%.1f MB", mb)
+    }
+
+    /// Computes dynamic recommended video bitrate (Mbps) from output resolution, FPS, and 10-bit/8-bit color depth.
+    func recommendedBitrateMbps(
+        for preset: BitratePreset,
+        outputWidth: Int,
+        outputHeight: Int,
+        outputFPS: Double,
+        use10Bit: Bool
+    ) -> Double {
+        let clampedFPS = min(max(outputFPS, 15.0), Self.maxSupportedFPS)
+        let colorMultiplier = use10Bit ? 1.30 : 1.00
+        let bppFactor: Double
+        let floorMbps: Double
+        switch preset {
+        case .low:
+            bppFactor = 0.06
+            floorMbps = use10Bit ? 4.0 : 2.5
+        case .medium:
+            bppFactor = 0.10
+            floorMbps = use10Bit ? 8.0 : 5.0
+        case .high:
+            bppFactor = 0.16
+            floorMbps = use10Bit ? 14.0 : 10.0
+        case .custom:
+            return Self.clampBitrateMbps(customBitrateMbps)
+        }
+
+        let rawMbps = (Double(outputWidth * outputHeight) * clampedFPS * bppFactor * colorMultiplier) / 1_000_000.0
+        let clamped = min(max(rawMbps, floorMbps), Self.maxCustomBitrateMbps)
+        if clamped >= 10.0 {
+            return clamped.rounded()
+        }
+        return (clamped * 2.0).rounded() / 2.0
+    }
+
+    func recommendedBitrateMbps(for preset: BitratePreset, metadata: VideoMetadata?) -> Double {
+        guard let meta = metadata else {
+            switch preset {
+            case .low: return 10.0
+            case .medium: return 20.0
+            case .high: return 35.0
+            case .custom: return Self.clampBitrateMbps(customBitrateMbps)
+            }
+        }
+        let dims = outputDimensions(rawWidth: meta.rawWidth, rawHeight: meta.rawHeight)
+        let outFPS = outputFPS(for: meta.nominalFPS)
+        let use10Bit = shouldUse10BitPipeline(for: meta)
+        return recommendedBitrateMbps(
+            for: preset,
+            outputWidth: dims.width,
+            outputHeight: dims.height,
+            outputFPS: outFPS,
+            use10Bit: use10Bit
+        )
+    }
+
+    func targetBitrateMbps(
+        outputWidth: Int,
+        outputHeight: Int,
+        outputFPS: Double,
+        use10Bit: Bool
+    ) -> Double {
+        recommendedBitrateMbps(
+            for: bitratePreset,
+            outputWidth: outputWidth,
+            outputHeight: outputHeight,
+            outputFPS: outputFPS,
+            use10Bit: use10Bit
+        )
+    }
+
+    func targetBitrateMbps(for metadata: VideoMetadata?) -> Double {
+        recommendedBitrateMbps(for: bitratePreset, metadata: metadata)
+    }
+
+    func targetBitrateBps(
+        outputWidth: Int,
+        outputHeight: Int,
+        outputFPS: Double,
+        use10Bit: Bool
+    ) -> Int {
+        let mbps = targetBitrateMbps(
+            outputWidth: outputWidth,
+            outputHeight: outputHeight,
+            outputFPS: outputFPS,
+            use10Bit: use10Bit
+        )
+        return Int((mbps * 1_000_000.0).rounded())
+    }
+
+    func estimatedOutputSizeMB(for metadata: VideoMetadata?) -> Double? {
+        guard let meta = metadata else { return nil }
+        let videoMbps = targetBitrateMbps(for: meta)
+        let audioMbps = meta.hasAudio ? 0.192 : 0.0
+        let totalBytes = ((videoMbps + audioMbps) * 1_000_000.0 / 8.0) * meta.durationSeconds
+        return max(0.1, totalBytes / (1024.0 * 1024.0))
     }
 
     /// Whether the processing pipeline should run in 10-bit FP16 + HEVC Main10 mode.
@@ -697,6 +857,7 @@ struct EnhancementResult {
     let outputFPS: Double
     let outputBitDepth: Int
     let outputColorLabel: String
+    let outputBitrateMbps: Double
     let totalFramesWritten: Int
     let elapsedSeconds: Double
     let fileSizeBytes: Int64
