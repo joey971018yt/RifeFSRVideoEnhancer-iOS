@@ -1,0 +1,41 @@
+{
+  "name": "RIFE + FSR / MetalFX 影音增強",
+  "identifier": "com.rifefsr.videoenhancer.source",
+  "subtitle": "RIFE v4.7 補幀 (120 FPS) + AMD FSR 1.0 / Apple MetalFX 超分",
+  "description": "原生 iOS 影片補幀與超分增強工具官方更新源，支援 BariStore、SideStore 與 AltStore 自動偵測新版更新。",
+  "iconURL": "https://raw.githubusercontent.com/joey971018yt/RifeFSRVideoEnhancer-iOS/main/RifeFSRVideoEnhancer/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/joey971018yt/RifeFSRVideoEnhancer-iOS",
+  "tintColor": "#2E73FA",
+  "apps": [
+    {
+      "name": "RIFE超分補幀",
+      "bundleIdentifier": "com.rifefsr.videoenhancer",
+      "developerName": "joey971018yt",
+      "subtitle": "RIFE v4.7 最高 120 FPS 補幀 + FSR 1.0 / MetalFX 超分",
+      "localizedDescription": "原生 iOS 影片補幀與超分增強工具：\n• RIFE v4.7 Core ML 光流補幀（最高支援 120 FPS，內建轉場硬切保護）\n• 可自由切換 AMD FSR 1.0 (EASU + RCAS) 或 Apple 原生 MetalFX 空間超分（1.5x / 2.0x）\n• 支援單獨補幀、單獨超分，或「先補幀、後超分」最佳化串接流程，並保留原音軌與直向旋轉角度。",
+      "iconURL": "https://raw.githubusercontent.com/joey971018yt/RifeFSRVideoEnhancer-iOS/main/RifeFSRVideoEnhancer/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#2E73FA",
+      "category": "photo-video",
+      "versions": [
+        {
+          "version": "1.1.1",
+          "buildVersion": "3",
+          "date": "2026-12-08T04:07:27Z",
+          "localizedDescription": "• 支援雙超分演算法自由切換：AMD FSR 1.0 (EASU + RCAS) 與 Apple 原生 MetalFX Spatial Upscaling\n• 獨立開關與倍率選擇：RIFE v4.7 補幀最高 120 FPS、超分 1.5x / 2.0x\n• 修正 Info.plist 全螢幕顯示與相簿寫入權限設定",
+          "downloadURL": "https://github.com/joey971018yt/RifeFSRVideoEnhancer-iOS/releases/download/v1.1.0/RifeFSRVideoEnhancer-iOS.ipa",
+          "size": 10591880,
+          "sha256": "2126ae2c5421e59a6397cc6377b298d4f15fd1742e177959d8b5becdcb8b0d30",
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSPhotoLibraryUsageDescription": "需要相簿讀取權限，以選取要進行補幀與超分處理的影片。",
+          "NSPhotoLibraryAddUsageDescription": "需要相簿寫入權限，以將 RIFE 補幀與 AMD FSR 1.0 / Apple MetalFX 超分處理後的影片儲存至相簿。"
+        }
+      }
+    }
+  ],
+  "news": []
+}

@@ -13,13 +13,20 @@
   - **同時開啟補幀 + 超分**：嚴格依照 **「先於原解析度執行 RIFE 補幀 → 後執行所選超分演算法（FSR 1.0 或 Apple MetalFX）」** 流程，在單一 Metal Command Buffer 內直接以 GPU Private Texture 串接，大幅節省記憶體與算力。
 - **零拷貝串流架構**：透過 `AVAssetReader` + `CVMetalTextureCache` (`IOSurface`) + `AVAssetWriter` (HEVC 硬體編碼) 逐幀串流處理並自動保留原始音軌，長影片不爆 RAM，亦支援直向/旋轉影片自動校正。
 
-## 下載與安裝 `.ipa`
+## 下載與安裝 `.ipa`（支援 BariStore / SideStore / AltStore 自動更新）
 
+### 方式一：加入軟體源（推薦，自動偵測新版一鍵更新）
+在 **BariStore / SideStore / AltStore** 的「來源（Sources）」加入以下網址：
+
+```text
+https://raw.githubusercontent.com/joey971018yt/RifeFSRVideoEnhancer-iOS/main/source.json
+```
+
+之後從該來源安裝 **RIFE超分補幀**，往後每次 GitHub 發佈新版 `.ipa` 時，BariStore 會自動在「我的 App」提示新版並支援一鍵覆蓋更新。
+
+### 方式二：直接下載 `.ipa`
 1. 前往本儲存庫的 [**Releases 頁面**](../../releases/latest) 下載最新的 `RifeFSRVideoEnhancer-iOS.ipa`。
-2. 使用以下任一常用工具安裝至 iPhone / iPad：
-   - **Sideloadly**（Windows / macOS）：插線或 Wi-Fi 選擇 `.ipa`，輸入個人免費 Apple ID 簽名安裝。
-   - **AltStore / SideStore / Feather**：於 iPhone 上匯入 `.ipa` 自簽安裝。
-   - **TrollStore**：已套用 Ad-hoc 簽名，可直接匯入安裝。
+2. 透過 **BariStore（從連結貼上 `.ipa` 直連）**、**Sideloadly**、**AltStore / SideStore** 或 **TrollStore** 安裝。
 
 ## 自行編譯（macOS + Xcode 16+）
 
