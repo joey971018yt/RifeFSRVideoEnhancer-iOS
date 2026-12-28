@@ -1,5 +1,7 @@
 import AVFoundation
 import CoreGraphics
+import CoreMedia
+import CoreVideo
 import Foundation
 import UIKit
 
@@ -38,8 +40,130 @@ enum FsrScaleOption: Double, CaseIterable, Identifiable {
     }
 }
 
+enum ColorPipelineMode: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case force10Bit = "force_10bit"
+    case force8Bit = "force_8bit"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "自動偵測"
+        case .force10Bit: return "強制 10-bit"
+        case .force8Bit: return "8-bit SDR"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .auto: return "HDR / 10-bit 來源自動啟用 10-bit HDR 管線"
+        case .force10Bit: return "全程 FP16 運算並輸出 10-bit HEVC Main10"
+        case .force8Bit: return "標準 8-bit SDR 輸出，相容性最高"
+        }
+    }
+}
+
+enum VideoDynamicRange: String {
+    case dolbyVision = "Dolby Vision"
+    case hdr10PQ = "HDR10 (PQ)"
+    case hlg = "HDR (HLG)"
+    case sdr10Bit = "10-bit SDR"
+    case sdr8Bit = "8-bit SDR"
+
+    var isHDR: Bool {
+        switch self {
+        case .dolbyVision, .hdr10PQ, .hlg: return true
+        case .sdr10Bit, .sdr8Bit: return false
+        }
+    }
+
+    var is10BitOrHigher: Bool {
+        switch self {
+        case .dolbyVision, .hdr10PQ, .hlg, .sdr10Bit: return true
+        case .sdr8Bit: return false
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .dolbyVision: return "Dolby Vision HDR"
+        case .hdr10PQ: return "HDR10 · PQ"
+        case .hlg: return "HDR · HLG"
+        case .sdr10Bit: return "10-bit SDR"
+        case .sdr8Bit: return "8-bit SDR"
+        }
+    }
+}
+
+struct VideoColorInfo {
+    let primariesLabel: String
+    let transferLabel: String
+    let matrixLabel: String
+    let avPrimaries: String
+    let avTransferFunction: String
+    let avYCbCrMatrix: String
+    let cvPrimaries: CFString
+    let cvTransferFunction: CFString
+    let cvYCbCrMatrix: CFString
+    let isBT2020: Bool
+    let isFullRange: Bool
+
+    var summaryLabel: String {
+        if primariesLabel == transferLabel {
+            return primariesLabel
+        }
+        return "\(primariesLabel) / \(transferLabel)"
+    }
+
+    var avVideoColorProperties: [String: Any] {
+        [
+            AVVideoColorPrimariesKey: avPrimaries,
+            AVVideoTransferFunctionKey: avTransferFunction,
+            AVVideoYCbCrMatrixKey: avYCbCrMatrix
+        ]
+    }
+
+    static let sdrBT709 = VideoColorInfo(
+        primariesLabel: "BT.709",
+        transferLabel: "BT.709",
+        matrixLabel: "BT.709",
+        avPrimaries: AVVideoColorPrimaries_ITU_R_709_2,
+        avTransferFunction: AVVideoTransferFunction_ITU_R_709_2,
+        avYCbCrMatrix: AVVideoYCbCrMatrix_ITU_R_709_2,
+        cvPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
+        cvTransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
+        cvYCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+        isBT2020: false,
+        isFullRange: false
+    )
+
+    static let hdrHLGBT2020 = VideoColorInfo(
+        primariesLabel: "BT.2020",
+        transferLabel: "HLG",
+        matrixLabel: "BT.2020",
+        avPrimaries: AVVideoColorPrimaries_ITU_R_2020,
+        avTransferFunction: AVVideoTransferFunction_ITU_R_2100_HLG,
+        avYCbCrMatrix: AVVideoYCbCrMatrix_ITU_R_2020,
+        cvPrimaries: kCVImageBufferColorPrimaries_ITU_R_2020,
+        cvTransferFunction: kCVImageBufferTransferFunction_ITU_R_2100_HLG,
+        cvYCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_2020,
+        isBT2020: true,
+        isFullRange: false
+    )
+}
+
 struct VideoMetadata {
     let url: URL
+    let fileName: String
+    let containerFormat: String
+    let codecName: String
+    let codecShortName: String
+    let bitDepth: Int
+    let dynamicRange: VideoDynamicRange
+    let colorInfo: VideoColorInfo
+    let videoBitrateMbps: Double
+    let fileSizeBytes: Int64
     let rawWidth: Int
     let rawHeight: Int
     let displayWidth: Int
@@ -49,9 +173,54 @@ struct VideoMetadata {
     let estimatedFrameCount: Int
     let preferredTransform: CGAffineTransform
     let hasAudio: Bool
+    let audioSummary: String
     let thumbnail: UIImage?
 
-    static func load(from url: URL) async throws -> VideoMetadata {
+    var isHDR: Bool {
+        dynamicRange.isHDR
+    }
+
+    var resolutionTierTag: String? {
+        let longEdge = max(displayWidth, displayHeight)
+        let shortEdge = min(displayWidth, displayHeight)
+        if longEdge >= 7680 || shortEdge >= 4320 { return "8K" }
+        if longEdge >= 3840 || shortEdge >= 2160 { return "4K" }
+        if longEdge >= 2560 || shortEdge >= 1440 { return "2K" }
+        if longEdge >= 1920 || shortEdge >= 1080 { return "1080p" }
+        if longEdge >= 1280 || shortEdge >= 720 { return "720p" }
+        return nil
+    }
+
+    var formattedFileSize: String {
+        let mb = Double(fileSizeBytes) / (1024.0 * 1024.0)
+        if mb >= 1024.0 {
+            return String(format: "%.2f GB", mb / 1024.0)
+        }
+        return String(format: "%.1f MB", mb)
+    }
+
+    var formattedBitrate: String {
+        if videoBitrateMbps >= 100.0 {
+            return String(format: "%.0f Mbps", videoBitrateMbps)
+        } else if videoBitrateMbps >= 1.0 {
+            return String(format: "%.1f Mbps", videoBitrateMbps)
+        } else if videoBitrateMbps > 0.0 {
+            return String(format: "%.0f kbps", videoBitrateMbps * 1000.0)
+        }
+        return "未知"
+    }
+
+    var formattedDuration: String {
+        let total = Int(durationSeconds.rounded())
+        let mins = total / 60
+        let secs = total % 60
+        if mins > 0 {
+            return String(format: "%d:%02d", mins, secs)
+        }
+        return String(format: "%.1f 秒", durationSeconds)
+    }
+
+    static func load(from url: URL, displayName: String? = nil) async throws -> VideoMetadata {
         let asset = AVURLAsset(url: url)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         guard let videoTrack = videoTracks.first else {
@@ -61,6 +230,8 @@ struct VideoMetadata {
         let naturalSize = try await videoTrack.load(.naturalSize)
         let preferredTransform = try await videoTrack.load(.preferredTransform)
         let nominalRate = try await videoTrack.load(.nominalFrameRate)
+        let estimatedDataRate = (try? await videoTrack.load(.estimatedDataRate)) ?? 0
+        let formatDescriptions = (try? await videoTrack.load(.formatDescriptions)) ?? []
         let durationTime = try await asset.load(.duration)
         let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
 
@@ -75,10 +246,46 @@ struct VideoMetadata {
         let durationSec = max(0.01, CMTimeGetSeconds(durationTime))
         let estFrames = max(1, Int((durationSec * fps).rounded()))
 
+        let fileSizeBytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        let bitrateMbps: Double
+        if estimatedDataRate > 0 {
+            bitrateMbps = Double(estimatedDataRate) / 1_000_000.0
+        } else if fileSizeBytes > 0 {
+            bitrateMbps = (Double(fileSizeBytes) * 8.0 / durationSec) / 1_000_000.0
+        } else {
+            bitrateMbps = 0
+        }
+
+        let trackHasHDR = videoTrack.hasMediaCharacteristic(.containsHDRVideo)
+        let videoFormatInfo = Self.parseVideoFormatInfo(
+            formatDescription: formatDescriptions.first,
+            trackHasHDR: trackHasHDR
+        )
+
+        let audioSummary: String
+        if let firstAudio = audioTracks.first {
+            let audioDescs = (try? await firstAudio.load(.formatDescriptions)) ?? []
+            audioSummary = Self.parseAudioSummary(formatDescription: audioDescs.first)
+        } else {
+            audioSummary = "無音軌"
+        }
+
+        let containerExt = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+        let containerFormat = containerExt.isEmpty ? "MP4" : containerExt.uppercased()
+        let resolvedName = displayName ?? url.lastPathComponent
         let thumbnail = Self.generateThumbnail(for: asset)
 
         return VideoMetadata(
             url: url,
+            fileName: resolvedName,
+            containerFormat: containerFormat,
+            codecName: videoFormatInfo.codecName,
+            codecShortName: videoFormatInfo.codecShortName,
+            bitDepth: videoFormatInfo.bitDepth,
+            dynamicRange: videoFormatInfo.dynamicRange,
+            colorInfo: videoFormatInfo.colorInfo,
+            videoBitrateMbps: bitrateMbps,
+            fileSizeBytes: fileSizeBytes,
             rawWidth: rawW,
             rawHeight: rawH,
             displayWidth: dispW,
@@ -88,8 +295,246 @@ struct VideoMetadata {
             estimatedFrameCount: estFrames,
             preferredTransform: preferredTransform,
             hasAudio: !audioTracks.isEmpty,
+            audioSummary: audioSummary,
             thumbnail: thumbnail
         )
+    }
+
+    private struct ParsedVideoFormat {
+        let codecName: String
+        let codecShortName: String
+        let bitDepth: Int
+        let dynamicRange: VideoDynamicRange
+        let colorInfo: VideoColorInfo
+    }
+
+    private static func parseVideoFormatInfo(
+        formatDescription: CMFormatDescription?,
+        trackHasHDR: Bool
+    ) -> ParsedVideoFormat {
+        guard let desc = formatDescription else {
+            let dr: VideoDynamicRange = trackHasHDR ? .hlg : .sdr8Bit
+            return ParsedVideoFormat(
+                codecName: "未知編碼",
+                codecShortName: "VIDEO",
+                bitDepth: trackHasHDR ? 10 : 8,
+                dynamicRange: dr,
+                colorInfo: trackHasHDR ? .hdrHLGBT2020 : .sdrBT709
+            )
+        }
+
+        let subType = CMFormatDescriptionGetMediaSubType(desc)
+        let fourCC = Self.fourCharCodeString(subType)
+        let extensions = (CMFormatDescriptionGetExtensions(desc) as? [String: Any]) ?? [:]
+        let atoms = extensions[kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms as String] as? [String: Any]
+
+        // 1. Codec Identification
+        let isDolbyVisionSubType = (fourCC == "dvh1" || fourCC == "dvhe" || fourCC == "dvav" || fourCC == "dva1")
+        let hasDolbyVisionAtom = (atoms?["dvcC"] != nil || atoms?["dvvC"] != nil || atoms?["dvwC"] != nil)
+        let isDolbyVision = isDolbyVisionSubType || hasDolbyVisionAtom
+
+        let codecName: String
+        let codecShortName: String
+        switch fourCC {
+        case "hvc1", "hev1":
+            codecName = isDolbyVision ? "HEVC (Dolby Vision)" : "HEVC (H.265)"
+            codecShortName = "HEVC"
+        case "dvh1", "dvhe":
+            codecName = "HEVC (Dolby Vision)"
+            codecShortName = "DV HEVC"
+        case "avc1", "avc3":
+            codecName = "H.264 (AVC)"
+            codecShortName = "H.264"
+        case "apch", "apcn", "apcs", "apco":
+            codecName = "Apple ProRes 422"
+            codecShortName = "ProRes"
+        case "ap4h", "ap4x":
+            codecName = "Apple ProRes 4444"
+            codecShortName = "ProRes 4444"
+        case "av01":
+            codecName = "AV1"
+            codecShortName = "AV1"
+        case "vp09":
+            codecName = "VP9"
+            codecShortName = "VP9"
+        default:
+            codecName = fourCC.isEmpty ? "未知編碼" : fourCC.uppercased()
+            codecShortName = fourCC.isEmpty ? "VIDEO" : fourCC.uppercased()
+        }
+
+        // 2. Color Primaries, Transfer Function & YCbCr Matrix
+        let primariesExt = extensions[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String
+        let transferExt = extensions[kCMFormatDescriptionExtension_TransferFunction as String] as? String
+        let matrixExt = extensions[kCMFormatDescriptionExtension_YCbCrMatrix as String] as? String
+        let fullRangeExt = (extensions[kCMFormatDescriptionExtension_FullRangeVideo as String] as? Bool)
+            ?? ((extensions[kCMFormatDescriptionExtension_FullRangeVideo as String] as? NSNumber)?.boolValue ?? false)
+
+        let isHLG = (transferExt == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String))
+        let isPQ = (transferExt == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String))
+        let isBT2020Primaries = (primariesExt == (kCVImageBufferColorPrimaries_ITU_R_2020 as String))
+        let isP3Primaries = (primariesExt == (kCVImageBufferColorPrimaries_P3_D65 as String))
+        let isBT2020Matrix = (matrixExt == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String))
+
+        let inferredHDR = trackHasHDR || isHLG || isPQ || isDolbyVision
+
+        let primariesLabel: String
+        let avPrimaries: String
+        let cvPrimaries: CFString
+        if isBT2020Primaries || (inferredHDR && primariesExt == nil) {
+            primariesLabel = "BT.2020"
+            avPrimaries = AVVideoColorPrimaries_ITU_R_2020
+            cvPrimaries = kCVImageBufferColorPrimaries_ITU_R_2020
+        } else if isP3Primaries {
+            primariesLabel = "Display P3"
+            avPrimaries = AVVideoColorPrimaries_P3_D65
+            cvPrimaries = kCVImageBufferColorPrimaries_P3_D65
+        } else {
+            primariesLabel = "BT.709"
+            avPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            cvPrimaries = kCVImageBufferColorPrimaries_ITU_R_709_2
+        }
+
+        let transferLabel: String
+        let avTransfer: String
+        let cvTransfer: CFString
+        if isPQ {
+            transferLabel = "PQ"
+            avTransfer = AVVideoTransferFunction_SMPTE_ST_2084_PQ
+            cvTransfer = kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ
+        } else if isHLG || (inferredHDR && transferExt == nil) {
+            transferLabel = "HLG"
+            avTransfer = AVVideoTransferFunction_ITU_R_2100_HLG
+            cvTransfer = kCVImageBufferTransferFunction_ITU_R_2100_HLG
+        } else {
+            transferLabel = "BT.709"
+            avTransfer = AVVideoTransferFunction_ITU_R_709_2
+            cvTransfer = kCVImageBufferTransferFunction_ITU_R_709_2
+        }
+
+        let useBT2020Matrix = isBT2020Matrix || isBT2020Primaries || inferredHDR
+        let matrixLabel = useBT2020Matrix ? "BT.2020" : "BT.709"
+        let avMatrix = useBT2020Matrix ? AVVideoYCbCrMatrix_ITU_R_2020 : AVVideoYCbCrMatrix_ITU_R_709_2
+        let cvMatrix = useBT2020Matrix ? kCVImageBufferYCbCrMatrix_ITU_R_2020 : kCVImageBufferYCbCrMatrix_ITU_R_709_2
+
+        let colorInfo = VideoColorInfo(
+            primariesLabel: primariesLabel,
+            transferLabel: transferLabel,
+            matrixLabel: matrixLabel,
+            avPrimaries: avPrimaries,
+            avTransferFunction: avTransfer,
+            avYCbCrMatrix: avMatrix,
+            cvPrimaries: cvPrimaries,
+            cvTransferFunction: cvTransfer,
+            cvYCbCrMatrix: cvMatrix,
+            isBT2020: useBT2020Matrix,
+            isFullRange: fullRangeExt
+        )
+
+        // 3. Bit Depth Detection (BitsPerComponent extension, HEVC hvcC box, ProRes FourCC, HDR characteristics)
+        var detectedBitDepth = 8
+        if let bpcNum = extensions[kCMFormatDescriptionExtension_BitsPerComponent as String] as? NSNumber {
+            let bpc = bpcNum.intValue
+            if bpc >= 8 && bpc <= 16 {
+                detectedBitDepth = bpc
+            }
+        }
+        // Inspect ISO/IEC 14496-15 HEVCDecoderConfigurationRecord (hvcC) for HEVC Main10 / 10-bit SDR
+        if let hvccData = atoms?["hvcC"] as? Data, hvccData.count >= 18 {
+            let profileIDC = hvccData[1] & 0x1F
+            let bitDepthLuma = Int(hvccData[17] & 0x07) + 8
+            if bitDepthLuma >= 10 && bitDepthLuma <= 12 {
+                detectedBitDepth = max(detectedBitDepth, bitDepthLuma)
+            } else if profileIDC == 2 {
+                detectedBitDepth = max(detectedBitDepth, 10)
+            }
+        }
+        if fourCC == "ap4x" {
+            detectedBitDepth = max(detectedBitDepth, 12)
+        } else if fourCC == "apch" || fourCC == "apcn" || fourCC == "apcs" || fourCC == "apco" || fourCC == "ap4h" || fourCC == "v210" {
+            detectedBitDepth = max(detectedBitDepth, 10)
+        }
+        if inferredHDR {
+            detectedBitDepth = max(detectedBitDepth, 10)
+        }
+
+        // 4. Dynamic Range Classification
+        let dynamicRange: VideoDynamicRange
+        if isDolbyVision {
+            dynamicRange = .dolbyVision
+        } else if isPQ {
+            dynamicRange = .hdr10PQ
+        } else if isHLG || trackHasHDR {
+            dynamicRange = .hlg
+        } else if detectedBitDepth >= 10 {
+            dynamicRange = .sdr10Bit
+        } else {
+            dynamicRange = .sdr8Bit
+        }
+
+        return ParsedVideoFormat(
+            codecName: codecName,
+            codecShortName: codecShortName,
+            bitDepth: detectedBitDepth,
+            dynamicRange: dynamicRange,
+            colorInfo: colorInfo
+        )
+    }
+
+    private static func parseAudioSummary(formatDescription: CMFormatDescription?) -> String {
+        guard let desc = formatDescription,
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(desc) else {
+            return "保留原音軌"
+        }
+        let asbd = asbdPtr.pointee
+        let codec: String
+        switch asbd.mFormatID {
+        case kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2, kAudioFormatMPEG4AAC_LD, kAudioFormatMPEG4AAC_ELD:
+            codec = "AAC"
+        case kAudioFormatLinearPCM:
+            codec = "PCM"
+        case kAudioFormatAppleLossless:
+            codec = "ALAC"
+        case kAudioFormatFLAC:
+            codec = "FLAC"
+        case kAudioFormatOpus:
+            codec = "Opus"
+        case kAudioFormatAC3:
+            codec = "AC-3"
+        case kAudioFormatEnhancedAC3:
+            codec = "EAC-3"
+        case kAudioFormatMPEGLayer3:
+            codec = "MP3"
+        default:
+            let fcc = Self.fourCharCodeString(asbd.mFormatID)
+            codec = fcc.isEmpty ? "音訊" : fcc.uppercased()
+        }
+
+        var parts: [String] = [codec]
+        if asbd.mSampleRate > 0 {
+            let khz = asbd.mSampleRate / 1000.0
+            if abs(khz.rounded() - khz) < 0.05 {
+                parts.append(String(format: "%.0fkHz", khz))
+            } else {
+                parts.append(String(format: "%.1fkHz", khz))
+            }
+        }
+        if asbd.mChannelsPerFrame > 0 {
+            parts.append("\(asbd.mChannelsPerFrame)ch")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func fourCharCodeString(_ code: FourCharCode) -> String {
+        let bytes: [UInt8] = [
+            UInt8((code >> 24) & 0xFF),
+            UInt8((code >> 16) & 0xFF),
+            UInt8((code >> 8) & 0xFF),
+            UInt8(code & 0xFF)
+        ]
+        let chars = bytes.compactMap { b -> Character? in
+            (b >= 32 && b <= 126) ? Character(UnicodeScalar(b)) : nil
+        }
+        return String(chars).trimmingCharacters(in: .whitespaces)
     }
 
     private static func generateThumbnail(for asset: AVAsset) -> UIImage? {
@@ -116,9 +561,35 @@ struct EnhancementOptions {
     var enableFsr: Bool = true
     var upscaleAlgorithm: UpscaleAlgorithm = .amdFsr1
     var fsrScale: FsrScaleOption = .x2_0
+    var colorPipelineMode: ColorPipelineMode = .auto
 
     var isAnyEnabled: Bool {
         enableRife || enableFsr
+    }
+
+    /// Whether the processing pipeline should run in 10-bit FP16 + HEVC Main10 mode.
+    func shouldUse10BitPipeline(for metadata: VideoMetadata?) -> Bool {
+        switch colorPipelineMode {
+        case .auto:
+            guard let meta = metadata else { return false }
+            return meta.isHDR || meta.bitDepth >= 10
+        case .force10Bit:
+            return true
+        case .force8Bit:
+            return false
+        }
+    }
+
+    /// Human-readable label for the active output color pipeline.
+    func activeColorPipelineLabel(for metadata: VideoMetadata?) -> String {
+        let use10Bit = shouldUse10BitPipeline(for: metadata)
+        if use10Bit {
+            if let meta = metadata, meta.isHDR {
+                return "10-bit HDR · \(meta.colorInfo.transferLabel) (HEVC Main10)"
+            }
+            return "10-bit SDR · \(metadata?.colorInfo.primariesLabel ?? "BT.709") (HEVC Main10)"
+        }
+        return "8-bit SDR"
     }
 
     /// Returns integer interpolation multipliers that keep output FPS <= 120 FPS (with +0.5 tolerance for 29.97/59.94).
@@ -166,15 +637,18 @@ struct EnhancementOptions {
     }
 
     func pipelineSummary(for metadata: VideoMetadata?) -> String {
+        let colorSuffix = shouldUse10BitPipeline(for: metadata)
+            ? (metadata?.isHDR == true ? " · 10-bit HDR 管線" : " · 10-bit FP16 管線")
+            : ""
         switch (enableRife, enableFsr) {
         case (true, true):
             let mult = effectiveRifeMultiplier(for: metadata?.nominalFPS)
-            return "先 RIFE \(mult)x 補幀（原解析度） → 後 \(upscaleAlgorithm.title) \(fsrScale.title) 超分"
+            return "先 RIFE \(mult)x 補幀（原解析度） → 後 \(upscaleAlgorithm.title) \(fsrScale.title) 超分\(colorSuffix)"
         case (true, false):
             let mult = effectiveRifeMultiplier(for: metadata?.nominalFPS)
-            return "僅執行 RIFE \(mult)x AI 補幀"
+            return "僅執行 RIFE \(mult)x AI 補幀\(colorSuffix)"
         case (false, true):
-            return "僅執行 \(upscaleAlgorithm.title) \(fsrScale.title) 超分"
+            return "僅執行 \(upscaleAlgorithm.title) \(fsrScale.title) 超分\(colorSuffix)"
         case (false, false):
             return "請至少開啟「補幀」或「超分」其中一項"
         }
@@ -221,6 +695,8 @@ struct EnhancementResult {
     let outputDisplayWidth: Int
     let outputDisplayHeight: Int
     let outputFPS: Double
+    let outputBitDepth: Int
+    let outputColorLabel: String
     let totalFramesWritten: Int
     let elapsedSeconds: Double
     let fileSizeBytes: Int64

@@ -12,6 +12,12 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     sourceSelectionSection
+
+                    if let meta = viewModel.sourceMetadata {
+                        sourceFormatStatusBar(meta)
+                    }
+
+                    colorPipelineSection
                     rifeControlSection
                     fsrControlSection
                     pipelineOverviewCard
@@ -39,7 +45,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 1. Source Video Picker & Metadata
+    // MARK: - 1. Source Video Picker
 
     private var sourceSelectionSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -59,26 +65,34 @@ struct ContentView: View {
                         Image(uiImage: thumb)
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 84, height: 84)
+                            .frame(width: 78, height: 78)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     } else {
                         RoundedRectangle(cornerRadius: 10)
                             .fill(Color.secondary.opacity(0.2))
-                            .frame(width: 84, height: 84)
+                            .frame(width: 78, height: 78)
                             .overlay(Image(systemName: "video.fill").foregroundStyle(.secondary))
                     }
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("\(meta.displayWidth) × \(meta.displayHeight)")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(meta.fileName)
                             .font(.subheadline.weight(.semibold))
-                        Text(String(format: "原始幀率：%.2f FPS", meta.nominalFPS))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(String(format: "影片長度：%.1f 秒（約 %d 幀）", meta.durationSeconds, meta.estimatedFrameCount))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(meta.hasAudio ? "音訊軌道：保留原音軌" : "音訊軌道：無音軌")
-                            .font(.caption2)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        HStack(spacing: 6) {
+                            if let tier = meta.resolutionTierTag {
+                                formatPill(tier, tint: .accentColor)
+                            }
+                            formatPill(
+                                meta.dynamicRange.badgeText,
+                                tint: meta.isHDR ? .orange : (meta.bitDepth >= 10 ? .indigo : .secondary)
+                            )
+                            formatPill(meta.codecShortName, tint: .secondary)
+                        }
+
+                        Text(String(format: "%d×%d · %.2f FPS · %@", meta.displayWidth, meta.displayHeight, meta.nominalFPS, meta.formattedFileSize))
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -124,7 +138,209 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: - 2. Independent RIFE Frame Interpolation Card (Max 120 FPS)
+    // MARK: - 1.5 Pre-Processing Video Format Parameter Status Bar
+
+    private func sourceFormatStatusBar(_ meta: VideoMetadata) -> some View {
+        let use10Bit = viewModel.options.shouldUse10BitPipeline(for: meta)
+        let columns = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("影片格式參數狀態欄", systemImage: "info.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: meta.isHDR ? "sun.max.fill" : "circle.lefthalf.filled")
+                        .font(.caption2.weight(.bold))
+                    Text(meta.dynamicRange.badgeText)
+                        .font(.caption2.weight(.bold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    meta.isHDR
+                        ? Color.orange.opacity(0.18)
+                        : (meta.bitDepth >= 10 ? Color.indigo.opacity(0.16) : Color(.tertiarySystemFill))
+                )
+                .foregroundStyle(
+                    meta.isHDR
+                        ? Color.orange
+                        : (meta.bitDepth >= 10 ? Color.indigo : Color.secondary)
+                )
+                .clipShape(Capsule())
+            }
+
+            LazyVGrid(columns: columns, spacing: 8) {
+                formatMetricCell(
+                    icon: "aspectratio",
+                    label: "解析度",
+                    value: "\(meta.displayWidth) × \(meta.displayHeight)"
+                )
+                formatMetricCell(
+                    icon: "speedometer",
+                    label: "原始幀率",
+                    value: String(format: "%.2f FPS", meta.nominalFPS)
+                )
+                formatMetricCell(
+                    icon: "film",
+                    label: "編碼 / 容器",
+                    value: "\(meta.codecShortName) · \(meta.containerFormat)"
+                )
+                formatMetricCell(
+                    icon: "paintpalette",
+                    label: "色深 / 動態範圍",
+                    value: "\(meta.bitDepth)-bit · \(meta.isHDR ? "HDR" : "SDR")",
+                    highlight: meta.isHDR
+                )
+                formatMetricCell(
+                    icon: "camera.filters",
+                    label: "色彩空間",
+                    value: meta.colorInfo.summaryLabel,
+                    highlight: meta.colorInfo.isBT2020
+                )
+                formatMetricCell(
+                    icon: "waveform.path.ecg",
+                    label: "碼率 / 檔案大小",
+                    value: "\(meta.formattedBitrate) · \(meta.formattedFileSize)"
+                )
+                formatMetricCell(
+                    icon: "clock",
+                    label: "時長 / 估算幀數",
+                    value: "\(meta.formattedDuration) · \(meta.estimatedFrameCount) 幀"
+                )
+                formatMetricCell(
+                    icon: meta.hasAudio ? "speaker.wave.2" : "speaker.slash",
+                    label: "音訊軌",
+                    value: meta.audioSummary
+                )
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: use10Bit ? "sparkles" : "bolt.fill")
+                    .font(.caption)
+                    .foregroundStyle(use10Bit ? (meta.isHDR ? .orange : .indigo) : .secondary)
+                Text(
+                    use10Bit
+                        ? (meta.isHDR
+                            ? "已啟用 10-bit HDR 管線（FP16 運算 + HEVC Main10，完整保留 \(meta.colorInfo.summaryLabel)）"
+                            : "已啟用 10-bit FP16 管線（HEVC Main10 輸出，降低暗部色階斷層）")
+                        : "目前使用 8-bit SDR 零拷貝管線處理"
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(use10Bit ? .primary : .secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                use10Bit
+                    ? (meta.isHDR ? Color.orange.opacity(0.12) : Color.indigo.opacity(0.10))
+                    : Color(.tertiarySystemFill)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func formatMetricCell(
+        icon: String,
+        label: String,
+        value: String,
+        highlight: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(label)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Text(value)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(highlight ? Color.orange : Color.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(.tertiarySystemFill).opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func formatPill(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.16))
+            .foregroundStyle(tint)
+            .clipShape(Capsule())
+    }
+
+    // MARK: - 2. 10-bit HDR Color Pipeline Selector
+
+    private var colorPipelineSection: some View {
+        let activeLabel = viewModel.options.activeColorPipelineLabel(for: viewModel.sourceMetadata)
+        let is10BitActive = viewModel.options.shouldUse10BitPipeline(for: viewModel.sourceMetadata)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("10-bit HDR 色彩管線", systemImage: "sun.max.fill")
+                    .font(.headline)
+                Spacer()
+                Text(is10BitActive ? "10-bit" : "8-bit")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(is10BitActive ? Color.orange.opacity(0.18) : Color(.tertiarySystemFill))
+                    .foregroundStyle(is10BitActive ? .orange : .secondary)
+                    .clipShape(Capsule())
+            }
+
+            HStack(spacing: 8) {
+                ForEach(ColorPipelineMode.allCases) { mode in
+                    let isSelected = viewModel.options.colorPipelineMode == mode
+                    Button {
+                        viewModel.options.colorPipelineMode = mode
+                    } label: {
+                        Text(mode.title)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(isSelected ? Color.accentColor : Color(.tertiarySystemFill))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.isProcessing)
+                }
+            }
+
+            Text(viewModel.options.colorPipelineMode.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if viewModel.sourceMetadata != nil {
+                Text("輸出色彩模式：\(activeLabel)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(is10BitActive ? .orange : .secondary)
+            }
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    // MARK: - 3. Independent RIFE Frame Interpolation Card (Max 120 FPS)
 
     private var rifeControlSection: some View {
         let validMults = viewModel.availableRifeMultipliers
@@ -198,7 +414,7 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: - 3. Independent Super-Resolution Card (Selectable AMD FSR 1.0 or Apple MetalFX)
+    // MARK: - 4. Independent Super-Resolution Card (Selectable AMD FSR 1.0 or Apple MetalFX)
 
     private var fsrControlSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -305,29 +521,48 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    // MARK: - 4. Active Pipeline Summary Banner
+    // MARK: - 5. Active Pipeline Summary Banner
 
     private var pipelineOverviewCard: some View {
-        HStack(spacing: 10) {
-            Image(systemName: viewModel.options.isAnyEnabled ? "bolt.horizontal.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.title3)
-                .foregroundStyle(viewModel.options.isAnyEnabled ? Color.accentColor : Color.orange)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: viewModel.options.isAnyEnabled ? "bolt.horizontal.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(viewModel.options.isAnyEnabled ? Color.accentColor : Color.orange)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text("目前執行流程")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(viewModel.options.pipelineSummary(for: viewModel.sourceMetadata))
-                    .font(.footnote.weight(.semibold))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("目前執行流程")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(viewModel.options.pipelineSummary(for: viewModel.sourceMetadata))
+                        .font(.footnote.weight(.semibold))
+                }
+                Spacer()
             }
-            Spacer()
+
+            if let meta = viewModel.sourceMetadata, viewModel.options.isAnyEnabled {
+                let outDisp = viewModel.options.outputDisplayDimensions(
+                    displayWidth: meta.displayWidth,
+                    displayHeight: meta.displayHeight
+                )
+                let outFPS = viewModel.options.outputFPS(for: meta.nominalFPS)
+                let is10Bit = viewModel.options.shouldUse10BitPipeline(for: meta)
+
+                Divider()
+                HStack(spacing: 8) {
+                    Text("預計輸出：\(outDisp.width)×\(outDisp.height) · \(String(format: "%.0f FPS", outFPS)) · \(is10Bit ? (meta.isHDR ? "10-bit HDR" : "10-bit") : "8-bit SDR")")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    // MARK: - 5. Start / Cancel Button & Live Progress
+    // MARK: - 6. Start / Cancel Button & Live Progress
 
     private var actionAndProgressSection: some View {
         VStack(spacing: 12) {
@@ -420,7 +655,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 6. Output Preview & Export Card
+    // MARK: - 7. Output Preview & Export Card
 
     private func resultSection(_ res: EnhancementResult) -> some View {
         let sizeMB = Double(res.fileSizeBytes) / (1024.0 * 1024.0)
@@ -431,6 +666,10 @@ struct ContentView: View {
                     .font(.headline)
                     .foregroundStyle(.green)
                 Spacer()
+                formatPill(
+                    res.outputBitDepth >= 10 ? "\(res.outputBitDepth)-bit" : "8-bit",
+                    tint: res.outputBitDepth >= 10 ? .orange : .secondary
+                )
                 Text(String(format: "%.1f MB", sizeMB))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -450,9 +689,13 @@ struct ContentView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            Text(String(format: "總耗時：%.1f 秒", res.elapsedSeconds))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("色彩管線：\(res.outputColorLabel)")
+                Spacer()
+                Text(String(format: "總耗時：%.1f 秒", res.elapsedSeconds))
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
 
             HStack(spacing: 10) {
                 Button {

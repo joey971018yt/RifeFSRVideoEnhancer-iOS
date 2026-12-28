@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// Disk-backed `Transferable` movie wrapper so `PhotosPicker` streams large videos to disk instead of loading into RAM.
 struct PickedVideoFile: Transferable {
     let url: URL
+    let originalName: String
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .movie) { received in
@@ -17,7 +18,7 @@ struct PickedVideoFile: Transferable {
                 .appendingPathComponent("Picked_\(UUID().uuidString).\(ext)")
             try? FileManager.default.removeItem(at: destURL)
             try FileManager.default.copyItem(at: received.file, to: destURL)
-            return Self(url: destURL)
+            return Self(url: destURL, originalName: received.file.lastPathComponent)
         }
     }
 }
@@ -78,7 +79,7 @@ final class EnhancerViewModel: ObservableObject {
             guard let picked = try await item.loadTransferable(type: PickedVideoFile.self) else {
                 throw EnhancementError.noVideoTrack
             }
-            await applyImportedVideo(url: picked.url, isTemporaryCopy: true)
+            await applyImportedVideo(url: picked.url, displayName: picked.originalName, isTemporaryCopy: true)
         } catch {
             errorMessage = "載入相簿影片失敗：\(error.localizedDescription)"
         }
@@ -108,7 +109,7 @@ final class EnhancerViewModel: ObservableObject {
             try? FileManager.default.removeItem(at: localCopy)
             try FileManager.default.copyItem(at: pickedURL, to: localCopy)
 
-            await applyImportedVideo(url: localCopy, isTemporaryCopy: true)
+            await applyImportedVideo(url: localCopy, displayName: pickedURL.lastPathComponent, isTemporaryCopy: true)
         } catch {
             errorMessage = "匯入檔案失敗：\(error.localizedDescription)"
         }
@@ -116,9 +117,9 @@ final class EnhancerViewModel: ObservableObject {
         isLoadingSource = false
     }
 
-    private func applyImportedVideo(url: URL, isTemporaryCopy: Bool) async {
+    private func applyImportedVideo(url: URL, displayName: String, isTemporaryCopy: Bool) async {
         do {
-            let meta = try await VideoMetadata.load(from: url)
+            let meta = try await VideoMetadata.load(from: url, displayName: displayName)
 
             // Clean up previous temporary source & result files
             if let oldSource = importedTempURL, oldSource != url {

@@ -25,13 +25,14 @@ targets:
           - "Resources/Info.plist"
     dependencies:
       - sdk: MetalFX.framework
+      - sdk: VideoToolbox.framework
     info:
       path: RifeFSRVideoEnhancer/Resources/Info.plist
       properties:
         CFBundleDevelopmentRegion: zh-Hant
         CFBundleDisplayName: RIFE超分補幀
-        CFBundleShortVersionString: "1.1.1"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.2.0"
+        CFBundleVersion: "4"
         LSRequiresIPhoneOS: true
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true

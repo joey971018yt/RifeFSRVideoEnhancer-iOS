@@ -7,6 +7,7 @@
 //    2. Full-resolution RIFE optical flow backward warping & occlusion blending
 //    3. Official AMD FidelityFX Super Resolution 1.0 (EASU + RCAS with denoise)
 //       Ported from AMD GPUOpen FidelityFX-FSR (MIT License).
+//    4. 10-bit Bi-Planar Y'CbCr (x420 / xf20) <-> FP16 Perceptual R'G'B' (BT.2020 & BT.709)
 //
 
 #include <metal_stdlib>
@@ -28,6 +29,11 @@ struct RifeFlowBufferLayout {
     uint strideY;
     uint strideX;
     uint isFloat16;
+};
+
+struct Yuv10ConvertParams {
+    uint isBT2020;    // 1 = ITU-R BT.2020 NCL, 0 = ITU-R BT.709
+    uint isFullRange; // 1 = full range (xf20), 0 = video range (x420)
 };
 
 inline float4 readClamped(texture2d<float, access::read> tex, int2 coord) {
@@ -415,3 +421,144 @@ kernel void fsr1RcasKernel(
     float3 pix = (lobe * (b + d + h + f) + e) * rcpL;
     outTex.write(float4(clamp(pix, 0.0f, 1.0f), 1.0f), gid);
 }
+
+// MARK: - 5. 10-bit Bi-Planar Y'CbCr (x420 / xf20) <-> FP16 Perceptual R'G'B' Kernels
+
+// Apple CoreVideo x420 / xf20 stores 10-bit samples in the UPPER 10 bits of uint16 (val10 << 6).
+// When bound to Metal as r16Unorm / rg16Unorm, hardware divides by 65535.0f.
+constant float kY10VideoMin   = (64.0f * 64.0f) / 65535.0f;
+constant float kY10VideoSpan  = (876.0f * 64.0f) / 65535.0f;
+constant float kY10VideoMax   = (940.0f * 64.0f) / 65535.0f;
+constant float kUV10Mid       = (512.0f * 64.0f) / 65535.0f;
+constant float kUV10VideoSpan = (896.0f * 64.0f) / 65535.0f;
+constant float kUV10VideoMin  = (64.0f * 64.0f) / 65535.0f;
+constant float kUV10VideoMax  = (960.0f * 64.0f) / 65535.0f;
+constant float kVal10FullMax  = (1023.0f * 64.0f) / 65535.0f;
+
+inline float3 ycbcrToPerceptualRgb(float y, float cb, float cr, uint isBT2020) {
+    if (isBT2020 != 0u) {
+        // ITU-R BT.2020 NCL: Kr = 0.2627, Kg = 0.6780, Kb = 0.0593
+        float r = y + 1.4746f * cr;
+        float g = y - 0.16455313f * cb - 0.57135313f * cr;
+        float b = y + 1.8814f * cb;
+        return clamp(float3(r, g, b), 0.0f, 1.0f);
+    } else {
+        // ITU-R BT.709: Kr = 0.2126, Kg = 0.7152, Kb = 0.0722
+        float r = y + 1.5748f * cr;
+        float g = y - 0.18732427f * cb - 0.46812427f * cr;
+        float b = y + 1.8556f * cb;
+        return clamp(float3(r, g, b), 0.0f, 1.0f);
+    }
+}
+
+inline float3 perceptualRgbToYcbcr(float3 rgb, uint isBT2020) {
+    float3 c = clamp(rgb, 0.0f, 1.0f);
+    if (isBT2020 != 0u) {
+        // ITU-R BT.2020 NCL
+        float y  = 0.2627f * c.r + 0.6780f * c.g + 0.0593f * c.b;
+        float cb = (c.b - y) / 1.8814f;
+        float cr = (c.r - y) / 1.4746f;
+        return float3(y, cb, cr);
+    } else {
+        // ITU-R BT.709
+        float y  = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+        float cb = (c.b - y) / 1.8556f;
+        float cr = (c.r - y) / 1.5748f;
+        return float3(y, cb, cr);
+    }
+}
+
+kernel void yuv10BiPlanarToRgbKernel(
+    texture2d<float, access::read> yTex [[texture(0)]],
+    texture2d<float, access::read> uvTex [[texture(1)]],
+    texture2d<float, access::write> outRgbTex [[texture(2)]],
+    constant Yuv10ConvertParams& params [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = outRgbTex.get_width();
+    uint outH = outRgbTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) {
+        return;
+    }
+
+    float yNorm = readClamped(yTex, int2(gid)).r;
+    float2 uvCoord = (float2(gid) + 0.5f) * 0.5f - 0.5f;
+    float2 uvNorm = readBilinearClamped(uvTex, uvCoord).rg;
+
+    float y;
+    float cb;
+    float cr;
+    if (params.isFullRange != 0u) {
+        y  = yNorm / kVal10FullMax;
+        cb = (uvNorm.x - kUV10Mid) / kVal10FullMax;
+        cr = (uvNorm.y - kUV10Mid) / kVal10FullMax;
+    } else {
+        y  = (yNorm - kY10VideoMin) / kY10VideoSpan;
+        cb = (uvNorm.x - kUV10Mid) / kUV10VideoSpan;
+        cr = (uvNorm.y - kUV10Mid) / kUV10VideoSpan;
+    }
+
+    float3 rgb = ycbcrToPerceptualRgb(y, cb, cr, params.isBT2020);
+    outRgbTex.write(float4(rgb, 1.0f), gid);
+}
+
+kernel void rgbToY10PlaneKernel(
+    texture2d<float, access::read> rgbTex [[texture(0)]],
+    texture2d<float, access::write> yOutTex [[texture(1)]],
+    constant Yuv10ConvertParams& params [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = yOutTex.get_width();
+    uint outH = yOutTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) {
+        return;
+    }
+
+    float3 rgb = readClamped(rgbTex, int2(gid)).rgb;
+    float3 ycbcr = perceptualRgbToYcbcr(rgb, params.isBT2020);
+
+    float yNorm;
+    if (params.isFullRange != 0u) {
+        yNorm = clamp(ycbcr.x, 0.0f, 1.0f) * kVal10FullMax;
+    } else {
+        yNorm = clamp(ycbcr.x * kY10VideoSpan + kY10VideoMin, kY10VideoMin, kY10VideoMax);
+    }
+
+    yOutTex.write(float4(yNorm, 0.0f, 0.0f, 1.0f), gid);
+}
+
+kernel void rgbToUv10PlaneKernel(
+    texture2d<float, access::read> rgbTex [[texture(0)]],
+    texture2d<float, access::write> uvOutTex [[texture(1)]],
+    constant Yuv10ConvertParams& params [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint uvW = uvOutTex.get_width();
+    uint uvH = uvOutTex.get_height();
+    if (gid.x >= uvW || gid.y >= uvH) {
+        return;
+    }
+
+    // 2x2 chroma box-filter downsampling for 4:2:0 subsampling
+    int2 base = int2(gid * 2u);
+    float3 c00 = readClamped(rgbTex, base + int2(0, 0)).rgb;
+    float3 c10 = readClamped(rgbTex, base + int2(1, 0)).rgb;
+    float3 c01 = readClamped(rgbTex, base + int2(0, 1)).rgb;
+    float3 c11 = readClamped(rgbTex, base + int2(1, 1)).rgb;
+    float3 avgRgb = 0.25f * (c00 + c10 + c01 + c11);
+
+    float3 ycbcr = perceptualRgbToYcbcr(avgRgb, params.isBT2020);
+
+    float cbNorm;
+    float crNorm;
+    if (params.isFullRange != 0u) {
+        cbNorm = clamp(ycbcr.y * kVal10FullMax + kUV10Mid, 0.0f, kVal10FullMax);
+        crNorm = clamp(ycbcr.z * kVal10FullMax + kUV10Mid, 0.0f, kVal10FullMax);
+    } else {
+        cbNorm = clamp(ycbcr.y * kUV10VideoSpan + kUV10Mid, kUV10VideoMin, kUV10VideoMax);
+        crNorm = clamp(ycbcr.z * kUV10VideoSpan + kUV10Mid, kUV10VideoMin, kUV10VideoMax);
+    }
+
+    uvOutTex.write(float4(cbNorm, crNorm, 0.0f, 1.0f), gid);
+}
+

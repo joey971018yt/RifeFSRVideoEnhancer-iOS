@@ -21,6 +21,19 @@ struct RifeFlowBufferLayout {
     var isFloat16: UInt32
 }
 
+/// Matches `Yuv10ConvertParams` in `VideoEnhancerShaders.metal`
+struct Yuv10ConvertParams {
+    var isBT2020: UInt32
+    var isFullRange: UInt32
+}
+
+struct WrappedYuv10Textures {
+    let yCvTexture: CVMetalTexture
+    let uvCvTexture: CVMetalTexture
+    let yTexture: MTLTexture
+    let uvTexture: MTLTexture
+}
+
 final class MetalEnhancerContext {
     static var isMetalFXSupportedOnDevice: Bool {
         guard let dev = MTLCreateSystemDefaultDevice() else { return false }
@@ -35,6 +48,9 @@ final class MetalEnhancerContext {
     let rifeWarpBlendPipeline: MTLComputePipelineState
     let fsrEasuPipeline: MTLComputePipelineState
     let fsrRcasPipeline: MTLComputePipelineState
+    let yuv10ToRgbPipeline: MTLComputePipelineState
+    let rgbToY10Pipeline: MTLComputePipelineState
+    let rgbToUv10Pipeline: MTLComputePipelineState
 
     /// Default balanced RCAS sharpness in stops (0.0 = sharpest, 0.25 = recommended clean video default)
     private let defaultRcasSharpnessStops: Float = 0.25
@@ -69,6 +85,9 @@ final class MetalEnhancerContext {
         self.rifeWarpBlendPipeline = try buildPipeline("rifeWarpBlendKernel")
         self.fsrEasuPipeline = try buildPipeline("fsr1EasuKernel")
         self.fsrRcasPipeline = try buildPipeline("fsr1RcasKernel")
+        self.yuv10ToRgbPipeline = try buildPipeline("yuv10BiPlanarToRgbKernel")
+        self.rgbToY10Pipeline = try buildPipeline("rgbToY10PlaneKernel")
+        self.rgbToUv10Pipeline = try buildPipeline("rgbToUv10PlaneKernel")
     }
 
     func flushTextureCache() {
@@ -120,6 +139,57 @@ final class MetalEnhancerContext {
             throw EnhancementError.pixelBufferAllocationFailed
         }
         return (cvTex, mtlTex)
+    }
+
+    /// Creates zero-copy Metal plane textures (`.r16Unorm` Y + `.rg16Unorm` CbCr) backed by a 10-bit bi-planar `CVPixelBuffer` (`x420` / `xf20`).
+    func makeYuv10Textures(from pixelBuffer: CVPixelBuffer) throws -> WrappedYuv10Textures {
+        let yW = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let yH = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let uvW = CVPixelBufferGetWidthOfPlane(pixelBuffer, 1)
+        let uvH = CVPixelBufferGetHeightOfPlane(pixelBuffer, 1)
+
+        let usageFlags = MTLTextureUsage([.shaderRead, .shaderWrite]).rawValue
+        let texAttrs: [String: Any] = [
+            kCVMetalTextureUsage as String: usageFlags
+        ]
+
+        func wrapPlane(index: Int, format: MTLPixelFormat, width: Int, height: Int) throws -> (CVMetalTexture, MTLTexture) {
+            var cvTexOut: CVMetalTexture?
+            var status = CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault,
+                textureCache,
+                pixelBuffer,
+                texAttrs as CFDictionary,
+                format,
+                width,
+                height,
+                index,
+                &cvTexOut
+            )
+            if status != kCVReturnSuccess || cvTexOut == nil {
+                status = CVMetalTextureCacheCreateTextureFromImage(
+                    kCFAllocatorDefault,
+                    textureCache,
+                    pixelBuffer,
+                    nil,
+                    format,
+                    width,
+                    height,
+                    index,
+                    &cvTexOut
+                )
+            }
+            guard status == kCVReturnSuccess,
+                  let cvTex = cvTexOut,
+                  let mtlTex = CVMetalTextureGetTexture(cvTex) else {
+                throw EnhancementError.pixelBufferAllocationFailed
+            }
+            return (cvTex, mtlTex)
+        }
+
+        let (yCv, yTex) = try wrapPlane(index: 0, format: .r16Unorm, width: yW, height: yH)
+        let (uvCv, uvTex) = try wrapPlane(index: 1, format: .rg16Unorm, width: uvW, height: uvH)
+        return WrappedYuv10Textures(yCvTexture: yCv, uvCvTexture: uvCv, yTexture: yTex, uvTexture: uvTex)
     }
 
     /// Allocates a GPU-private intermediate texture (zero CPU RAM footprint) supporting both Compute & RenderTarget usage.
@@ -274,6 +344,60 @@ final class MetalEnhancerContext {
         scaler.inputContentHeight = source.height
         scaler.outputTexture = destination
         scaler.encode(commandBuffer: commandBuffer)
+    }
+
+    func encodeYuv10ToRgb(
+        commandBuffer: MTLCommandBuffer,
+        yTexture: MTLTexture,
+        uvTexture: MTLTexture,
+        destination: MTLTexture,
+        isBT2020: Bool,
+        isFullRange: Bool
+    ) {
+        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
+        var params = Yuv10ConvertParams(
+            isBT2020: isBT2020 ? 1 : 0,
+            isFullRange: isFullRange ? 1 : 0
+        )
+        encoder.setComputePipelineState(yuv10ToRgbPipeline)
+        encoder.setTexture(yTexture, index: 0)
+        encoder.setTexture(uvTexture, index: 1)
+        encoder.setTexture(destination, index: 2)
+        encoder.setBytes(&params, length: MemoryLayout<Yuv10ConvertParams>.stride, index: 0)
+        dispatch2D(encoder: encoder, pipeline: yuv10ToRgbPipeline, width: destination.width, height: destination.height)
+        encoder.endEncoding()
+    }
+
+    func encodeRgbToYuv10(
+        commandBuffer: MTLCommandBuffer,
+        source: MTLTexture,
+        yDestination: MTLTexture,
+        uvDestination: MTLTexture,
+        isBT2020: Bool,
+        isFullRange: Bool
+    ) {
+        var params = Yuv10ConvertParams(
+            isBT2020: isBT2020 ? 1 : 0,
+            isFullRange: isFullRange ? 1 : 0
+        )
+
+        if let yEncoder = commandBuffer.makeComputeCommandEncoder() {
+            yEncoder.setComputePipelineState(rgbToY10Pipeline)
+            yEncoder.setTexture(source, index: 0)
+            yEncoder.setTexture(yDestination, index: 1)
+            yEncoder.setBytes(&params, length: MemoryLayout<Yuv10ConvertParams>.stride, index: 0)
+            dispatch2D(encoder: yEncoder, pipeline: rgbToY10Pipeline, width: yDestination.width, height: yDestination.height)
+            yEncoder.endEncoding()
+        }
+
+        if let uvEncoder = commandBuffer.makeComputeCommandEncoder() {
+            uvEncoder.setComputePipelineState(rgbToUv10Pipeline)
+            uvEncoder.setTexture(source, index: 0)
+            uvEncoder.setTexture(uvDestination, index: 1)
+            uvEncoder.setBytes(&params, length: MemoryLayout<Yuv10ConvertParams>.stride, index: 0)
+            dispatch2D(encoder: uvEncoder, pipeline: rgbToUv10Pipeline, width: uvDestination.width, height: uvDestination.height)
+            uvEncoder.endEncoding()
+        }
     }
 
     private func dispatch2D(
